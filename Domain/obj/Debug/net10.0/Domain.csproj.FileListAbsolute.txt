@@ -1,0 +1,11 @@
+/home/blagoja/Projects/LLMHostingApp/Domain/bin/Debug/net10.0/Domain.deps.json
+/home/blagoja/Projects/LLMHostingApp/Domain/bin/Debug/net10.0/Domain.dll
+/home/blagoja/Projects/LLMHostingApp/Domain/bin/Debug/net10.0/Domain.pdb
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/Domain.GeneratedMSBuildEditorConfig.editorconfig
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/Domain.AssemblyInfoInputs.cache
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/Domain.AssemblyInfo.cs
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/Domain.csproj.CoreCompileInputs.cache
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/Domain.dll
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/refint/Domain.dll
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/Domain.pdb
+/home/blagoja/Projects/LLMHostingApp/Domain/obj/Debug/net10.0/ref/Domain.dll

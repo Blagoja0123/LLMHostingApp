@@ -1,0 +1,17 @@
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Service.deps.json
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Service.dll
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Service.pdb
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Domain.dll
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Repository.dll
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Domain.pdb
+/home/blagoja/Projects/LLMHostingApp/Service/bin/Debug/net10.0/Repository.pdb
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.csproj.AssemblyReference.cache
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.GeneratedMSBuildEditorConfig.editorconfig
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.AssemblyInfoInputs.cache
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.AssemblyInfo.cs
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.csproj.CoreCompileInputs.cache
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.csproj.Up2Date
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.dll
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/refint/Service.dll
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/Service.pdb
+/home/blagoja/Projects/LLMHostingApp/Service/obj/Debug/net10.0/ref/Service.dll

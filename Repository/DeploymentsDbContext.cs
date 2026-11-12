@@ -1,0 +1,25 @@
+using Domain;
+using Microsoft.EntityFrameworkCore;
+
+namespace Repository;
+
+public class DeploymentsDbContext(DbContextOptions<DeploymentsDbContext> options) : DbContext(options)
+{
+    public DbSet<ModelDeployment> Deployments => Set<ModelDeployment>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<ModelDeployment>(e =>
+        {
+            e.ToTable("deployments");
+            e.HasKey(d => d.Id);
+            e.Property(d => d.Id).HasMaxLength(16);
+            e.Property(d => d.Model).HasMaxLength(256).IsRequired();
+            e.Property(d => d.Backend).HasMaxLength(16).IsRequired();
+            e.Property(d => d.Status).HasConversion<string>().HasMaxLength(16);
+            e.Property(d => d.StatusReason).HasMaxLength(1024);
+            e.Ignore(d => d.EndpointPath);
+            e.HasIndex(d => d.Status);
+        });
+    }
+}
