@@ -21,7 +21,7 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
     public async Task ApplyAsync(ModelDeployment d, CancellationToken ct)
     {
         var adapter = adapters.Single(a => a.Backend == d.Backend);
-        var (image, args) = adapter.BuildContainer(d);
+        var engine = adapter.BuildContainer(d);
         var labels = new Dictionary<string, string> {
             ["app"] = Name(d.Id),
             ["app.kubernetes.io/managed-by"] = "llmhosting",
@@ -34,17 +34,26 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
                 Selector = new() { MatchLabels = labels },
                 Template = new() {
                     Metadata = new() { Labels = labels },
-                    Spec = new() { Containers = [ new V1Container {
-                        Name = "engine", Image = image, Args = args,
-                        Ports = [ new V1ContainerPort { ContainerPort = 8000, Name = "http" } ],
-                        ReadinessProbe = new() {
-                            HttpGet = new() { Path = "/v1/models", Port = EnginePort },
-                            PeriodSeconds = 5 },
-                        Resources = d.Backend == "vllm"
-                            ? new() { Limits = new Dictionary<string, ResourceQuantity> {
-                                ["nvidia.com/gpu"] = new(d.GpuCount.ToString()) } }
-                            : null
-                    } ] } } } };
+                    Spec = new() {
+                        Containers = [ new V1Container {
+                            Name = "engine", Image = engine.Image, Args = engine.Args,
+                            Ports = [ new V1ContainerPort { ContainerPort = 8000, Name = "http" } ],
+                            ReadinessProbe = new() {
+                                HttpGet = new() { Path = engine.ReadinessPath, Port = EnginePort },
+                                PeriodSeconds = 5 },
+                            Resources = engine.RequiresGpu
+                                ? new() { Limits = new Dictionary<string, ResourceQuantity> {
+                                    ["nvidia.com/gpu"] = new(d.GpuCount.ToString()) } }
+                                : null,
+                            VolumeMounts = engine.RequiresGpu
+                                ? [ new V1VolumeMount { Name = "dshm", MountPath = "/dev/shm" } ]
+                                : null
+                        } ],
+                        // GPU engines use shared memory for NCCL / tensor-parallel workers; the 64Mi default is too small.
+                        Volumes = engine.RequiresGpu
+                            ? [ new V1Volume { Name = "dshm", EmptyDir = new() {
+                                Medium = "Memory", SizeLimit = new ResourceQuantity(_opt.ShmSize) } } ]
+                            : null } } } };
 
         var created = await CreateOrReadAsync(
             () => k8s.AppsV1.CreateNamespacedDeploymentAsync(deployment, Ns, cancellationToken: ct),

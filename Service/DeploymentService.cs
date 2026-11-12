@@ -12,7 +12,8 @@ public record CreateDeploymentResult(ModelDeployment? Deployment, Dictionary<str
 
 public class DeploymentService(IDeploymentRepository repo)
 {
-    public static readonly string[] Backends = ["vllm", "sim"];
+    public static readonly string[] Backends = ["vllm", "sglang", "sim"];
+    public static readonly string[] GpuBackends = ["vllm", "sglang"];
 
     public async Task<CreateDeploymentResult> CreateAsync(CreateDeploymentRequest req, CancellationToken ct)
     {
@@ -67,8 +68,9 @@ public class DeploymentService(IDeploymentRepository repo)
         if (req.MaxConcurrency is < 1 or > 1024)
             Error(nameof(req.MaxConcurrency), "MaxConcurrency must be between 1 and 1024.");
 
-        if (req.Backend == "vllm" && (req.GpuCount < 1 || req.GpuCount > 8 || (req.GpuCount & (req.GpuCount - 1)) != 0))
-            Error(nameof(req.GpuCount), "GpuCount must be 1, 2, 4 or 8 for the vllm backend (tensor parallelism).");
+        if (GpuBackends.Contains(req.Backend) && (req.GpuCount < 1 || req.GpuCount > 8 || (req.GpuCount & (req.GpuCount - 1)) != 0))
+            Error(nameof(req.GpuCount),
+                $"GpuCount must be 1, 2, 4 or 8 for GPU backends ({string.Join(", ", GpuBackends)}) (tensor parallelism).");
         if (req.Backend == "sim" && req.GpuCount != 0)
             Error(nameof(req.GpuCount), "GpuCount must be 0 for the sim backend.");
 
