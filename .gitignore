@@ -11,3 +11,4 @@ TestResults/
 .idea/**/contentModel.xml
 .idea/**/usage.statistics.xml
 .vs/
+.idea/
