@@ -15,6 +15,7 @@ public static class KubernetesServiceCollectionExtensions
         services.AddSingleton<IKubernetes>(_ => new k8s.Kubernetes(KubernetesClientConfiguration.BuildDefaultConfig()));
         services.AddSingleton<IEngineAdapter, VllmAdapter>();
         services.AddSingleton<IEngineAdapter, SglangAdapter>();
+        services.AddSingleton<IEngineAdapter, TrtllmAdapter>();
         services.AddSingleton<IEngineAdapter, SimulatorAdapter>();
         services.AddSingleton<IInferenceOrchestrator, KubernetesOrchestrator>();
         return services;

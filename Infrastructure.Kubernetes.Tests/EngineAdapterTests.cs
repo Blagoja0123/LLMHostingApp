@@ -36,6 +36,31 @@ public class EngineAdapterTests
     }
 
     [Fact]
+    public void Trtllm_maps_config_to_trtllm_serve_flags_on_pytorch_backend()
+    {
+        var c = new TrtllmAdapter().BuildContainer(Deployment("trtllm", 2));
+
+        Assert.Equal("nvcr.io/nvidia/tensorrt-llm/release:1.3.0", c.Image);
+        Assert.Equal([
+            "trtllm-serve", "Qwen/Qwen2.5-0.5B-Instruct", "--host", "0.0.0.0", "--port", "8000",
+            "--backend", "pytorch",
+            "--max_seq_len", "4096", "--max_batch_size", "8", "--tp_size", "2" ], c.Args);
+        Assert.Equal("/health", c.ReadinessPath);
+        Assert.True(c.RequiresGpu);
+    }
+
+    [Fact]
+    public void Trtllm_does_not_use_other_engines_flags()
+    {
+        var args = new TrtllmAdapter().BuildContainer(Deployment("trtllm", 1)).Args;
+
+        Assert.DoesNotContain("--model", args);
+        Assert.DoesNotContain("--model-path", args);
+        Assert.DoesNotContain("--max-num-seqs", args);
+        Assert.DoesNotContain("--tp-size", args);
+    }
+
+    [Fact]
     public void Vllm_maps_config_to_vllm_flags()
     {
         var c = new VllmAdapter().BuildContainer(Deployment("vllm", 4));
