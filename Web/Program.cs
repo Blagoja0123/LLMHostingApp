@@ -19,6 +19,8 @@ else
     builder.Services.AddKubernetesOrchestration(builder.Configuration);
 
 builder.Services.AddHostedService<Reconciler>();
+// First requests after Ready can be slow (CUDA graph capture, warmup); keep the proxy patient.
+builder.Services.AddHttpClient(DeploymentEndpoints.GatewayClient, c => c.Timeout = TimeSpan.FromSeconds(120));
 
 var app = builder.Build();
 
@@ -29,6 +31,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseExceptionHandler();
+app.UseDefaultFiles();   // "/" serves wwwroot/index.html, the demo UI
+app.UseStaticFiles();
 app.MapDeploymentEndpoints();
 
 app.Run();

@@ -1,0 +1,67 @@
+# End-to-end demo: UI → GPU engine
+
+A browser page that deploys a model on vLLM, SGLang or TensorRT-LLM, shows the deployment's status as it comes up, and
+then chats with the model through the Envoy gateway.
+
+```
+browser ──► Web app (:5234) ──► Postgres          (desired state)
+              │  Reconciler ──► Kubernetes API ──► Deployment + Service + HTTPRoute
+              │                                       │
+              └─ /deployments/{id}/chat ──► Envoy Gateway (:8888) ──► /d/{id}/v1/chat/completions ──► engine pod (GPU)
+```
+
+## One-time setup
+
+1. GPU kind cluster: `deploy/setup-gpu-kind.sh`. Run the host prerequisites listed at the top of the script first.
+2. Engine images: `deploy/preload-images.sh`. This pulls and loads all three images, about 45 GB of downloads. To load
+   only some of them, run e.g. `deploy/preload-images.sh vllm`. Without a preload, the first deployment of a backend sits
+   in `ContainerCreating` while the node pulls the image, and a large pull can fail halfway.
+
+## Run it
+
+```
+deploy/run-demo.sh            # port-forward + app; Ctrl-C stops both
+```
+
+Open http://localhost:5234 and do the following:
+
+1. **Deploy.** Keep `Qwen/Qwen2.5-0.5B-Instruct`, pick a backend and click Deploy. The row goes
+   `Pending → Provisioning → Loading → Ready`, and the reason column shows what Kubernetes is doing
+   (`ContainerCreating`, then nothing while the model loads). Approximate time to Ready on an RTX 4060 with the image
+   preloaded: vLLM about 1–2 min, SGLang about 1–2 min, TRT-LLM about 2–4 min. The first run of each backend also
+   downloads the model from Hugging Face.
+2. **Chat.** Pick the Ready deployment in the chat panel and send a prompt. The reply shows the backend, latency and
+   token count.
+3. **One GPU at a time.** Deploy a second GPU model while the first is running. It stays `Provisioning` with
+   `Unschedulable: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu`, and it starts by itself once you delete the
+   first.
+4. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
+5. **Delete.** Click Delete. The Deployment, Service and HTTPRoute are removed, because the latter two are owned by the
+   Deployment.
+
+The same flow as a script, for all three backends in turn, ending with a summary table:
+
+```
+deploy/demo-all-backends.sh               # or: deploy/demo-all-backends.sh trtllm
+```
+
+## Without a GPU
+
+`Orchestrator=Fake` runs the same UI and state machine with no cluster. Deployments become Ready after about 10 s, and
+chat returns a "gateway unreachable" error because no engine exists:
+
+```
+Orchestrator=Fake ConnectionStrings__Deployments="Host=localhost;Port=5433;Database=llmhosting_fake;Username=postgres;Password=dev" \
+  dotnet run --project Web --launch-profile http
+```
+
+## Known quirks (local kind)
+
+- **Image pulls fail with `server misbehaving` after a reboot:** the node lost its DNS. Fix it with
+  `docker restart llm-gpu-control-plane`.
+- **The Gateway stays `Programmed=False`:** kind has no LoadBalancer. This is expected, and traffic goes through
+  `deploy/port-forward.sh`.
+- **The device plugin crashes with "too many open files":** raise `fs.inotify.max_user_instances` to 512 (see
+  `setup-gpu-kind.sh`).
+- **Separate database:** the demo uses its own database (`llmhosting_gpu`). Otherwise the reconciler would recreate
+  deployments recorded for another cluster on this one.

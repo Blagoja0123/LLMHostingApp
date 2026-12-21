@@ -15,7 +15,6 @@
 set -euo pipefail
 CLUSTER=llm-gpu
 NODE=$CLUSTER-control-plane
-PREPULL_IMAGE=${PREPULL_IMAGE:-nvcr.io/nvidia/tensorrt-llm/release:1.3.0}
 
 command -v nvidia-ctk >/dev/null || { echo "nvidia-container-toolkit missing: see the host prerequisites at the top of $0"; exit 1; }
 docker info 2>/dev/null | grep -q 'Default Runtime: nvidia' || { echo "Docker's default runtime is not nvidia: see the host prerequisites at the top of $0"; exit 1; }
@@ -67,20 +66,10 @@ kubectl get node "$NODE" -o jsonpath='{"nvidia.com/gpu: "}{.status.allocatable.n
 
 "$(dirname "$0")/setup-local.sh"
 
-# The TRT-LLM image is ~18 GB compressed; load it up front so a deployment doesn't sit in ContainerCreating.
-# Pulled on the host rather than with crictl on the node: a single timed-out connection makes crictl discard
-# every partial layer, while docker pull retries failed layers (and the loop retries the whole pull).
-if [ -n "$PREPULL_IMAGE" ]; then
-  echo "Pre-loading $PREPULL_IMAGE into the node (skip with PREPULL_IMAGE=)..."
-  for i in 1 2 3 4 5; do
-    docker pull "$PREPULL_IMAGE" && break
-    [ "$i" = 5 ] && { echo "docker pull failed 5 times"; exit 1; }
-    sleep 10
-  done
-  # Streamed into the node's containerd (the same import `kind load` runs): `kind load docker-image` first writes
-  # the whole image as a tar to $TMPDIR, which is RAM-backed tmpfs on Fedora, and a 35 GB image exhausts memory.
-  docker save "$PREPULL_IMAGE" | docker exec -i "$NODE" \
-    ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -
-fi
+# Engine images are 10-20 GB each; load them up front so a deployment doesn't sit in ContainerCreating.
+# PRELOAD lists the backends to preload (default: trtllm; set PRELOAD= to skip, or "vllm sglang trtllm" for all).
+# If pulls fail with DNS errors after a reboot: docker restart $NODE
+# shellcheck disable=SC2086
+[ -z "${PRELOAD-trtllm}" ] || CLUSTER=$CLUSTER "$(dirname "$0")/preload-images.sh" ${PRELOAD-trtllm}
 
 echo "Done. kubectl context is now kind-$CLUSTER. Run the app with Kubernetes__ShmSize=2Gi on this laptop."
