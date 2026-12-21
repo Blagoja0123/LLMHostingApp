@@ -12,8 +12,8 @@ public record CreateDeploymentResult(ModelDeployment? Deployment, Dictionary<str
 
 public class DeploymentService(IDeploymentRepository repo)
 {
-    public static readonly string[] Backends = ["vllm", "sglang", "sim"];
-    public static readonly string[] GpuBackends = ["vllm", "sglang"];
+    public static readonly string[] Backends = ["vllm", "sglang", "trtllm", "sim"];
+    public static readonly string[] GpuBackends = ["vllm", "sglang", "trtllm"];
 
     public async Task<CreateDeploymentResult> CreateAsync(CreateDeploymentRequest req, CancellationToken ct)
     {
