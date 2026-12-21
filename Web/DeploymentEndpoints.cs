@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
 using Domain;
 using Service;
 
@@ -7,15 +9,21 @@ public record DeploymentResponse(
     string Id, string Model, string Backend, int MaxModelLen, int MaxConcurrency, int GpuCount,
     string Status, string? StatusReason, string Endpoint, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
 
+public record ChatRequest(string Prompt, int? MaxTokens);
+public record ChatResponse(string Reply, JsonNode? Usage, long LatencyMs);
+
 public static class DeploymentEndpoints
 {
+    public const string GatewayClient = "gateway";
+
     public static IEndpointRouteBuilder MapDeploymentEndpoints(this IEndpointRouteBuilder app)
     {
         var gatewayUrl = app.ServiceProvider.GetRequiredService<IConfiguration>()["Gateway:PublicBaseUrl"]?.TrimEnd('/')
                          ?? "http://localhost:8888";
+        string BaseUrl(ModelDeployment d) => $"{gatewayUrl}{d.EndpointPath}/v1";
         DeploymentResponse ToResponse(ModelDeployment d) => new(
             d.Id, d.Model, d.Backend, d.MaxModelLen, d.MaxConcurrency, d.GpuCount,
-            d.Status.ToString(), d.StatusReason, $"{gatewayUrl}{d.EndpointPath}/v1", d.CreatedAt, d.UpdatedAt);
+            d.Status.ToString(), d.StatusReason, BaseUrl(d), d.CreatedAt, d.UpdatedAt);
 
         var group = app.MapGroup("/deployments");
 
@@ -35,6 +43,37 @@ public static class DeploymentEndpoints
 
         group.MapDelete("/{id}", async (string id, DeploymentService svc, CancellationToken ct) =>
             await svc.RequestDeleteAsync(id, ct) ? Results.Accepted($"/deployments/{id}") : Results.NotFound());
+
+        // Proxies one chat turn through the gateway, so browsers needn't reach it (or deal with CORS).
+        group.MapPost("/{id}/chat", async (string id, ChatRequest req, DeploymentService svc,
+                                           IHttpClientFactory http, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(req.Prompt))
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["Prompt"] = ["Prompt is required."] });
+            if (await svc.GetAsync(id, ct) is not { } d) return Results.NotFound();
+            if (d.Status != DeploymentStatus.Ready)
+                return Results.Problem($"Deployment is {d.Status}, not Ready.", statusCode: StatusCodes.Status409Conflict);
+
+            var body = new {
+                model = d.Model,
+                messages = new[] { new { role = "user", content = req.Prompt } },
+                max_tokens = Math.Clamp(req.MaxTokens ?? 256, 1, 4096) };
+            var sw = Stopwatch.StartNew();
+            HttpResponseMessage res;
+            try { res = await http.CreateClient(GatewayClient).PostAsJsonAsync($"{BaseUrl(d)}/chat/completions", body, ct); }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                return Results.Problem($"Gateway unreachable at {gatewayUrl}: {e.Message}", statusCode: StatusCodes.Status502BadGateway);
+            }
+
+            var text = await res.Content.ReadAsStringAsync(ct);
+            if (!res.IsSuccessStatusCode)
+                return Results.Problem($"Engine returned {(int)res.StatusCode}: {text}", statusCode: StatusCodes.Status502BadGateway);
+
+            var json = JsonNode.Parse(text);
+            var reply = json?["choices"]?[0]?["message"]?["content"]?.GetValue<string>() ?? "";
+            return Results.Ok(new ChatResponse(reply, json?["usage"]?.DeepClone(), sw.ElapsedMilliseconds));
+        });
 
         return app;
     }

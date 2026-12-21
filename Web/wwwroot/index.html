@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>LLM Hosting demo</title>
+    <link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.min.css">
+    <style>
+        body { background: #f6f7f9; }
+        .card { border: 0; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+        .reason { font-size: .8rem; color: #6c757d; max-width: 28rem; }
+        #chat-log { height: 22rem; overflow-y: auto; background: #fff; }
+        .msg { white-space: pre-wrap; border-radius: .5rem; padding: .5rem .75rem; margin-bottom: .5rem; max-width: 85%; }
+        .msg.user { background: #0d6efd; color: #fff; margin-left: auto; }
+        .msg.bot { background: #eef0f3; }
+        .msg.err { background: #f8d7da; color: #842029; }
+        .meta { font-size: .75rem; color: #6c757d; margin: -.25rem 0 .5rem; }
+        code { font-size: .8rem; }
+    </style>
+</head>
+<body>
+<nav class="navbar bg-dark navbar-dark mb-4">
+    <div class="container"><span class="navbar-brand">LLM Hosting <small class="text-white-50">demo</small></span>
+        <span class="text-white-50 small">UI → API → reconciler → Kubernetes → Envoy Gateway → engine</span></div>
+</nav>
+
+<div class="container">
+    <div class="row g-4">
+        <div class="col-lg-4">
+            <div class="card p-3">
+                <h5 class="mb-3">New deployment</h5>
+                <form id="create-form" novalidate>
+                    <label class="form-label small mb-1" for="model">Model (Hugging Face id)</label>
+                    <input class="form-control mb-1" id="model" value="Qwen/Qwen2.5-0.5B-Instruct">
+                    <div class="invalid-feedback d-block small mb-2" data-err="Model"></div>
+
+                    <label class="form-label small mb-1" for="backend">Backend</label>
+                    <select class="form-select mb-1" id="backend">
+                        <option value="vllm">vLLM</option>
+                        <option value="sglang">SGLang</option>
+                        <option value="trtllm">TensorRT-LLM</option>
+                    </select>
+                    <div class="invalid-feedback d-block small mb-2" data-err="Backend"></div>
+
+                    <div class="row g-2">
+                        <div class="col-4">
+                            <label class="form-label small mb-1" for="maxModelLen">Max len</label>
+                            <input class="form-control" id="maxModelLen" type="number" value="2048">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small mb-1" for="maxConcurrency">Concurrency</label>
+                            <input class="form-control" id="maxConcurrency" type="number" value="4">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small mb-1" for="gpuCount">GPUs</label>
+                            <input class="form-control" id="gpuCount" type="number" value="1">
+                        </div>
+                    </div>
+                    <div class="invalid-feedback d-block small" data-err="MaxModelLen"></div>
+                    <div class="invalid-feedback d-block small" data-err="MaxConcurrency"></div>
+                    <div class="invalid-feedback d-block small" data-err="GpuCount"></div>
+
+                    <button class="btn btn-primary w-100 mt-3" type="submit">Deploy</button>
+                    <div class="small text-muted mt-2">One GPU here: a second GPU deployment waits as
+                        <em>Unschedulable</em> until the first is deleted.</div>
+                </form>
+            </div>
+        </div>
+
+        <div class="col-lg-8">
+            <div class="card p-3">
+                <div class="d-flex align-items-center mb-2">
+                    <h5 class="mb-0 me-auto">Deployments</h5>
+                    <div class="form-check form-switch small mb-0">
+                        <input class="form-check-input" type="checkbox" id="show-deleted">
+                        <label class="form-check-label" for="show-deleted">show deleted</label>
+                    </div>
+                </div>
+                <table class="table table-sm align-middle mb-0">
+                    <thead><tr><th>Id</th><th>Model / backend</th><th>Status</th><th>Endpoint</th><th></th></tr></thead>
+                    <tbody id="rows"><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
+                </table>
+                <div id="list-error" class="text-danger small"></div>
+            </div>
+
+            <div class="card p-3 mt-4">
+                <div class="d-flex align-items-center mb-2 gap-2">
+                    <h5 class="mb-0 me-auto">Chat</h5>
+                    <select class="form-select form-select-sm w-auto" id="chat-target"></select>
+                </div>
+                <div id="chat-log" class="border rounded p-2 mb-2">
+                    <div class="text-muted small" id="chat-empty">Pick a Ready deployment and say hello.</div>
+                </div>
+                <form id="chat-form" class="d-flex gap-2">
+                    <input class="form-control" id="prompt" placeholder="Ask something…" autocomplete="off">
+                    <button class="btn btn-success" type="submit" id="send">Send</button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const badge = { Pending: 'secondary', Provisioning: 'info', Loading: 'warning', Ready: 'success',
+                Failed: 'danger', Deleting: 'dark', Deleted: 'light' };
+const el = (tag, props = {}, ...children) => {
+    const e = Object.assign(document.createElement(tag), props);
+    e.append(...children);
+    return e;
+};
+
+async function api(method, url, body) {
+    const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {},
+                                   body: body ? JSON.stringify(body) : undefined });
+    const data = res.status === 204 ? null : await res.json().catch(() => null);
+    if (!res.ok) throw Object.assign(new Error(data?.detail || data?.title || res.statusText), { data, status: res.status });
+    return data;
+}
+
+// --- deployments list -------------------------------------------------------
+let deployments = [];
+
+async function refresh() {
+    try {
+        deployments = await api('GET', '/deployments');
+        $('list-error').textContent = '';
+    } catch (e) { $('list-error').textContent = 'Could not load deployments: ' + e.message; return; }
+    renderRows();
+    renderChatTargets();
+}
+
+function renderRows() {
+    const showDeleted = $('show-deleted').checked;
+    const items = deployments.filter(d => showDeleted || d.status !== 'Deleted')
+                             .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const rows = items.map(d => {
+        const del = el('button', { className: 'btn btn-outline-danger btn-sm', textContent: 'Delete',
+                                   disabled: d.status === 'Deleting' || d.status === 'Deleted' });
+        del.onclick = () => api('DELETE', `/deployments/${d.id}`).then(refresh).catch(e => alert(e.message));
+        return el('tr', {},
+            el('td', {}, el('code', { textContent: d.id })),
+            el('td', {}, el('div', { textContent: d.model }), el('span', { className: 'badge text-bg-light border', textContent: d.backend })),
+            el('td', {}, el('span', { className: `badge text-bg-${badge[d.status] ?? 'secondary'}`, textContent: d.status }),
+                         el('div', { className: 'reason', textContent: d.statusReason ?? '' })),
+            el('td', {}, el('code', { textContent: d.endpoint })),
+            el('td', { className: 'text-end' }, del));
+    });
+    $('rows').replaceChildren(...(rows.length ? rows
+        : [el('tr', {}, el('td', { colSpan: 5, className: 'text-muted', textContent: 'No deployments yet.' }))]));
+}
+
+$('show-deleted').onchange = renderRows;
+
+// --- create ------------------------------------------------------------------
+$('create-form').onsubmit = async ev => {
+    ev.preventDefault();
+    document.querySelectorAll('[data-err]').forEach(e => e.textContent = '');
+    const btn = ev.submitter; btn.disabled = true;
+    try {
+        await api('POST', '/deployments', {
+            model: $('model').value, backend: $('backend').value,
+            maxModelLen: +$('maxModelLen').value, maxConcurrency: +$('maxConcurrency').value, gpuCount: +$('gpuCount').value });
+        await refresh();
+    } catch (e) {
+        const errors = e.data?.errors ?? {};
+        for (const [field, msgs] of Object.entries(errors)) {
+            const slot = document.querySelector(`[data-err="${field}"]`);
+            if (slot) slot.textContent = msgs.join(' ');
+        }
+        if (!Object.keys(errors).length) alert(e.message);
+    } finally { btn.disabled = false; }
+};
+
+// --- chat --------------------------------------------------------------------
+function renderChatTargets() {
+    const sel = $('chat-target'), current = sel.value;
+    const ready = deployments.filter(d => d.status === 'Ready');
+    sel.replaceChildren(...(ready.length
+        ? ready.map(d => el('option', { value: d.id, textContent: `${d.backend} · ${d.model} (${d.id})` }))
+        : [el('option', { value: '', textContent: 'no Ready deployments' })]));
+    if (ready.some(d => d.id === current)) sel.value = current;
+    $('send').disabled = !ready.length;
+}
+
+function addMsg(kind, text, meta) {
+    $('chat-empty')?.remove();
+    $('chat-log').append(el('div', { className: `msg ${kind}`, textContent: text }));
+    if (meta) $('chat-log').append(el('div', { className: 'meta' + (kind === 'user' ? ' text-end' : ''), textContent: meta }));
+    $('chat-log').scrollTop = $('chat-log').scrollHeight;
+}
+
+$('chat-form').onsubmit = async ev => {
+    ev.preventDefault();
+    const id = $('chat-target').value, prompt = $('prompt').value.trim();
+    if (!id || !prompt) return;
+    const d = deployments.find(x => x.id === id);
+    addMsg('user', prompt);
+    $('prompt').value = ''; $('send').disabled = true;
+    try {
+        const r = await api('POST', `/deployments/${id}/chat`, { prompt, maxTokens: 256 });
+        const tokens = r.usage?.completion_tokens;
+        addMsg('bot', r.reply || '(empty reply)',
+               `${d?.backend} · ${r.latencyMs} ms${tokens ? ` · ${tokens} tokens` : ''}`);
+    } catch (e) { addMsg('err', e.message); }
+    finally { $('send').disabled = false; $('prompt').focus(); }
+};
+
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
