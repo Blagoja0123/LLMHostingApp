@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pulls engine images on the host (with retries) and loads them into the kind node, so deployments don't
+# Pulls engine images on the host (with retries) and streams them into the kind node, so deployments don't
 # sit in ContainerCreating for the many minutes a 10-20 GB pull takes. Image tags are read from the adapters.
 # Usage: deploy/preload-images.sh [vllm] [sglang] [trtllm]   (default: all three)
 set -euo pipefail
@@ -31,5 +31,9 @@ for backend in "$@"; do
     echo "[$backend] pull attempt $i failed, retrying in 10s"; sleep 10
   done
   echo "[$backend] loading into kind cluster $CLUSTER"
-  kind load docker-image "$image" --name "$CLUSTER"
+  # Streamed straight into the node's containerd (the same import `kind load` runs). `kind load docker-image`
+  # first writes the whole image as a tar to $TMPDIR, which is RAM-backed tmpfs on Fedora: a 35 GB image there
+  # exhausts memory.
+  docker save "$image" | docker exec -i "$CLUSTER-control-plane" \
+    ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -
 done
