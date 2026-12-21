@@ -14,6 +14,7 @@ public static class KubernetesServiceCollectionExtensions
         // ~/.kube/config locally, the pod's service account when running in-cluster.
         services.AddSingleton<IKubernetes>(_ => new k8s.Kubernetes(KubernetesClientConfiguration.BuildDefaultConfig()));
         services.AddSingleton<IEngineAdapter, VllmAdapter>();
+        services.AddSingleton<IEngineAdapter, SglangAdapter>();
         services.AddSingleton<IEngineAdapter, SimulatorAdapter>();
         services.AddSingleton<IInferenceOrchestrator, KubernetesOrchestrator>();
         return services;
