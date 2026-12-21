@@ -77,7 +77,10 @@ if [ -n "$PREPULL_IMAGE" ]; then
     [ "$i" = 5 ] && { echo "docker pull failed 5 times"; exit 1; }
     sleep 10
   done
-  kind load docker-image "$PREPULL_IMAGE" --name "$CLUSTER"
+  # Streamed into the node's containerd (the same import `kind load` runs): `kind load docker-image` first writes
+  # the whole image as a tar to $TMPDIR, which is RAM-backed tmpfs on Fedora, and a 35 GB image exhausts memory.
+  docker save "$PREPULL_IMAGE" | docker exec -i "$NODE" \
+    ctr --namespace=k8s.io images import --digests --snapshotter=overlayfs -
 fi
 
 echo "Done. kubectl context is now kind-$CLUSTER. Run the app with Kubernetes__ShmSize=2Gi on this laptop."
