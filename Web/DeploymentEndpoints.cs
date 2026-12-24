@@ -3,6 +3,7 @@ using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Domain;
 using Service;
+using Service.Orchestration;
 
 namespace Web;
 
@@ -60,7 +61,7 @@ public static class DeploymentEndpoints
 
         // Proxies one chat turn through the gateway, so browsers needn't reach it (or deal with CORS).
         group.MapPost("/{id}/chat", async (string id, ChatRequest req, ClaimsPrincipal user, DeploymentService svc,
-                                           IHttpClientFactory http, CancellationToken ct) =>
+                                           IGatewayKeyStore keys, IHttpClientFactory http, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Prompt))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["Prompt"] = ["Prompt is required."] });
@@ -72,9 +73,12 @@ public static class DeploymentEndpoints
                 model = d.Model,
                 messages = new[] { new { role = "user", content = req.Prompt } },
                 max_tokens = Math.Clamp(req.MaxTokens ?? 256, 1, 4096) };
+            // The gateway requires an API key; the app uses its own, which every deployment accepts.
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{BaseUrl(d)}/chat/completions") { Content = JsonContent.Create(body) };
+            request.Headers.Authorization = new("Bearer", await keys.GetPlatformKeyAsync(ct));
             var sw = Stopwatch.StartNew();
             HttpResponseMessage res;
-            try { res = await http.CreateClient(GatewayClient).PostAsJsonAsync($"{BaseUrl(d)}/chat/completions", body, ct); }
+            try { res = await http.CreateClient(GatewayClient).SendAsync(request, ct); }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
             {
                 return Results.Problem($"Gateway unreachable at {gatewayUrl}: {e.Message}", statusCode: StatusCodes.Status502BadGateway);

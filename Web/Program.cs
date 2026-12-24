@@ -14,6 +14,7 @@ builder.Services.AddRepository(builder.Configuration.GetConnectionString("Deploy
 builder.Services.AddSingleton(builder.Configuration.GetSection("Hosting").Get<HostingPolicy>() ?? new HostingPolicy());
 builder.Services.AddScoped<DeploymentService>();
 builder.Services.AddScoped<UserService>();
+builder.Services.AddScoped<ApiKeyService>();
 
 // Sign-in is a cookie. The API answers 401/403 instead of redirecting to a login page.
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -29,7 +30,10 @@ builder.Services.AddSingleton<DeploymentReconciler>();
 
 // "Fake" runs the full state machine without a cluster.
 if (builder.Configuration["Orchestrator"] == "Fake")
+{
     builder.Services.AddSingleton<IInferenceOrchestrator, FakeOrchestrator>();
+    builder.Services.AddSingleton<IGatewayKeyStore, FakeGatewayKeyStore>();
+}
 else
     builder.Services.AddKubernetesOrchestration(builder.Configuration);
 
@@ -52,5 +56,6 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapDeploymentEndpoints();
+app.MapApiKeyEndpoints();
 
 app.Run();

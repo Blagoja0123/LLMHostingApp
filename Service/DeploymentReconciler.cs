@@ -14,6 +14,8 @@ public class DeploymentReconciler(IInferenceOrchestrator orchestrator, HostingPo
 {
     // Failed deployments already torn down. Lost on restart, which only repeats an idempotent delete.
     private readonly HashSet<string> _released = [];
+    // Running deployments applied again since this process started (see ObserveAsync).
+    private readonly HashSet<string> _synced = [];
 
     public async Task ReconcileAllAsync(IDeploymentRepository repo, CancellationToken ct)
     {
@@ -114,6 +116,14 @@ public class DeploymentReconciler(IInferenceOrchestrator orchestrator, HostingPo
     private async Task ObserveAsync(ModelDeployment d, CancellationToken ct)
     {
         var state = await orchestrator.GetStateAsync(d.Id, ct);
+
+        // Once per run: Apply is idempotent and adds objects introduced after the deployment was created,
+        // such as the gateway's SecurityPolicy.
+        if (state.Phase != RuntimePhase.NotFound && !_synced.Contains(d.Id))
+        {
+            await orchestrator.ApplyAsync(d, ct);
+            _synced.Add(d.Id);
+        }
         switch (state.Phase)
         {
             case RuntimePhase.NotFound:   // objects vanished (or Apply never landed): recreate

@@ -10,9 +10,10 @@ using Service.Orchestration;
 namespace Infrastructure.Kubernetes;
 
 public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter> adapters,
-                                    IOptions<KubernetesOptions> opt) : IInferenceOrchestrator
+                                    KubernetesGatewayKeyStore keys, IOptions<KubernetesOptions> opt) : IInferenceOrchestrator
 {
     private const string GatewayGroup = "gateway.networking.k8s.io";
+    private const string EnvoyGatewayGroup = "gateway.envoyproxy.io";
     private const string EnginePort = "8000";
     private readonly KubernetesOptions _opt = opt.Value;
     private string Ns => _opt.Namespace;
@@ -65,6 +66,14 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
 
         await CreateOrIgnoreAsync(() => k8s.CoreV1.CreateNamespacedServiceAsync(
             BuildService(d, labels, owner), Ns, cancellationToken: ct));
+
+        // The gateway only lets through the owner's API keys and the app's own key (the chat proxy).
+        // Created before the route, so the route is never reachable without it.
+        await keys.GetPlatformKeyAsync(ct);
+        if (d.OwnerId is { } ownerId) await keys.EnsureUserSecretAsync(ownerId, ct);
+        await CreateOrIgnoreAsync(() => k8s.CustomObjects.CreateNamespacedCustomObjectAsync(
+            BuildSecurityPolicy(d, labels, owner), EnvoyGatewayGroup, "v1alpha1", Ns, "securitypolicies", cancellationToken: ct));
+
         await CreateOrIgnoreAsync(() => k8s.CustomObjects.CreateNamespacedCustomObjectAsync(
             BuildRoute(d, labels, owner), GatewayGroup, "v1", Ns, "httproutes", cancellationToken: ct));
     }
@@ -132,6 +141,20 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
                     type = "URLRewrite",
                     urlRewrite = new { path = new { type = "ReplacePrefixMatch", replacePrefixMatch = "/" } } } },
                 backendRefs = new[] { new { name = Name(d.Id), port = 80 } } } } } };
+
+    private static Dictionary<string, object> BuildSecurityPolicy(ModelDeployment d, Dictionary<string, string> labels,
+                                                                  V1OwnerReference owner) => new() {
+        ["apiVersion"] = $"{EnvoyGatewayGroup}/v1alpha1",
+        ["kind"] = "SecurityPolicy",
+        ["metadata"] = new V1ObjectMeta { Name = Name(d.Id), Labels = labels, OwnerReferences = [owner] },
+        ["spec"] = new {
+            targetRefs = new[] { new { group = GatewayGroup, kind = "HTTPRoute", name = Name(d.Id) } },
+            apiKeyAuth = new {
+                credentialRefs = (d.OwnerId is { } ownerId ? [KubernetesGatewayKeyStore.UserSecret(ownerId)] : Array.Empty<string>())
+                    .Append(KubernetesGatewayKeyStore.PlatformSecret).Select(name => new { name }).ToArray(),
+                // "Authorization: Bearer <key>", as OpenAI clients send it; Envoy strips the "Bearer ".
+                extractFrom = new[] { new { headers = new[] { "Authorization" } } },
+                sanitize = true } } };   // the engine never sees the key
 
     private static async Task CreateOrIgnoreAsync(Func<Task> create)
     {

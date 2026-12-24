@@ -18,6 +18,8 @@ public static class KubernetesServiceCollectionExtensions
         services.AddSingleton<IEngineAdapter, TrtllmAdapter>();
         services.AddSingleton<IEngineAdapter, SimulatorAdapter>();
         services.AddSingleton<IInferenceOrchestrator, KubernetesOrchestrator>();
+        services.AddSingleton<KubernetesGatewayKeyStore>();
+        services.AddSingleton<IGatewayKeyStore>(sp => sp.GetRequiredService<KubernetesGatewayKeyStore>());
         return services;
     }
 }

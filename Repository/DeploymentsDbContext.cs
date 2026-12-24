@@ -7,6 +7,7 @@ public class DeploymentsDbContext(DbContextOptions<DeploymentsDbContext> options
 {
     public DbSet<ModelDeployment> Deployments => Set<ModelDeployment>();
     public DbSet<User> Users => Set<User>();
+    public DbSet<ApiKey> ApiKeys => Set<ApiKey>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -33,6 +34,15 @@ public class DeploymentsDbContext(DbContextOptions<DeploymentsDbContext> options
             e.Property(u => u.Email).HasMaxLength(256).IsRequired();
             e.Property(u => u.PasswordHash).HasMaxLength(256).IsRequired();
             e.HasIndex(u => u.Email).IsUnique();
+        });
+
+        b.Entity<ApiKey>(e =>
+        {
+            e.ToTable("api_keys");
+            e.Property(k => k.Name).HasMaxLength(64).IsRequired();
+            e.Property(k => k.Prefix).HasMaxLength(16).IsRequired();
+            e.HasIndex(k => k.UserId);
+            e.HasOne<User>().WithMany().HasForeignKey(k => k.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
