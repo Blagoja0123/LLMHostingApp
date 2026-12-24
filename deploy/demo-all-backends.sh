@@ -8,13 +8,23 @@ MODEL=${MODEL:-Qwen/Qwen2.5-0.5B-Instruct}
 READY_TIMEOUT=${READY_TIMEOUT:-900}
 [ $# -gt 0 ] || set -- vllm sglang trtllm
 command -v jq >/dev/null || { echo "jq is required"; exit 1; }
-curl -sf "$API/deployments" >/dev/null || { echo "API not reachable at $API: start deploy/run-demo.sh first"; exit 1; }
+curl -sf "$API/" >/dev/null || { echo "API not reachable at $API: start deploy/run-demo.sh first"; exit 1; }
+
+# Deployments belong to a user: sign in (creating the account the first time) and keep the cookie.
+EMAIL=${DEMO_EMAIL:-demo@example.com}
+PASSWORD=${DEMO_PASSWORD:-demo-password}
+JAR=$(mktemp); trap 'rm -f "$JAR"' EXIT
+api() { curl -b "$JAR" -c "$JAR" "$@"; }
+creds="{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\"}"
+api -sf -X POST "$API/auth/login" -H 'Content-Type: application/json' -d "$creds" >/dev/null ||
+  api -sf -X POST "$API/auth/register" -H 'Content-Type: application/json' -d "$creds" >/dev/null ||
+  { echo "Could not sign in as $EMAIL"; exit 1; }
 
 declare -a SUMMARY
 wait_for() {  # id, target status, timeout seconds -> prints each status change
   local id=$1 target=$2 timeout=$3 start=$SECONDS last="" status reason
   while (( SECONDS - start < timeout )); do
-    read -r status reason < <(curl -sf "$API/deployments/$id" | jq -r '[.status, (.statusReason // "")] | join(" ")')
+    read -r status reason < <(api -sf "$API/deployments/$id" | jq -r '[.status, (.statusReason // "")] | join(" ")')
     if [ "$status $reason" != "$last" ]; then
       printf '  %4ss  %s %s\n' $((SECONDS - start)) "$status" "$reason"; last="$status $reason"
     fi
@@ -27,7 +37,7 @@ wait_for() {  # id, target status, timeout seconds -> prints each status change
 
 for backend in "$@"; do
   echo "=== $backend: $MODEL"
-  id=$(curl -sf -X POST "$API/deployments" -H 'Content-Type: application/json' \
+  id=$(api -sf -X POST "$API/deployments" -H 'Content-Type: application/json' \
          -d "{\"model\":\"$MODEL\",\"backend\":\"$backend\",\"maxModelLen\":2048,\"maxConcurrency\":4,\"gpuCount\":1}" | jq -r .id)
   [ -n "$id" ] && [ "$id" != null ] || { echo "  create failed"; SUMMARY+=("$backend - - FAIL(create)"); continue; }
   echo "  id $id"
@@ -35,7 +45,7 @@ for backend in "$@"; do
   t0=$SECONDS; result=OK; latency=-
   if wait_for "$id" Ready "$READY_TIMEOUT"; then
     ready=$((SECONDS - t0))s
-    chat=$(curl -s -X POST "$API/deployments/$id/chat" -H 'Content-Type: application/json' \
+    chat=$(api -s -X POST "$API/deployments/$id/chat" -H 'Content-Type: application/json' \
              -d '{"prompt":"In one sentence, what is Kubernetes?","maxTokens":64}')
     if reply=$(jq -er .reply <<<"$chat" 2>/dev/null); then
       latency=$(jq -r .latencyMs <<<"$chat")ms
@@ -48,7 +58,7 @@ for backend in "$@"; do
     kubectl logs "deploy/dep-$id" --tail=20 2>/dev/null | sed 's/^/  | /'
   fi
 
-  curl -sf -X DELETE "$API/deployments/$id" >/dev/null
+  api -sf -X DELETE "$API/deployments/$id" >/dev/null
   wait_for "$id" Deleted 180 >/dev/null || result="$result,FAIL(delete)"
   SUMMARY+=("$backend $ready $latency $result")
 done

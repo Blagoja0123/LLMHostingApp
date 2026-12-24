@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Claims;
 using System.Text.Json.Nodes;
 using Domain;
 using Service;
@@ -25,39 +26,45 @@ public static class DeploymentEndpoints
             d.Id, d.Model, d.Backend, d.MaxModelLen, d.MaxConcurrency, d.GpuCount,
             d.Status.ToString(), d.StatusReason, BaseUrl(d), d.CreatedAt, d.UpdatedAt);
 
-        var group = app.MapGroup("/deployments");
+        // Every route needs a signed-in user, who only ever sees their own deployments.
+        var group = app.MapGroup("/deployments").RequireAuthorization();
 
-        group.MapPost("/", async (CreateDeploymentRequest req, DeploymentService svc, CancellationToken ct) =>
+        // Someone else's deployment looks the same as a missing one.
+        async Task<ModelDeployment?> Mine(string id, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
+            await svc.GetAsync(id, ct) is { } d && d.OwnerId == user.Id() ? d : null;
+
+        group.MapPost("/", async (CreateDeploymentRequest req, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
         {
-            var result = await svc.CreateAsync(req, ct);
+            var result = await svc.CreateAsync(req, user.Id(), ct);
             return result.IsValid
                 ? Results.Accepted($"/deployments/{result.Deployment!.Id}", ToResponse(result.Deployment))
                 : Results.ValidationProblem(result.Errors);
         });
 
-        group.MapGet("/", async (DeploymentService svc, CancellationToken ct) =>
-            (await svc.ListAsync(ct)).Select(ToResponse));
+        group.MapGet("/", async (ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
+            (await svc.ListAsync(user.Id(), ct)).Select(ToResponse));
 
-        group.MapGet("/{id}", async (string id, DeploymentService svc, CancellationToken ct) =>
-            await svc.GetAsync(id, ct) is { } d ? Results.Ok(ToResponse(d)) : Results.NotFound());
+        group.MapGet("/{id}", async (string id, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
+            await Mine(id, user, svc, ct) is { } d ? Results.Ok(ToResponse(d)) : Results.NotFound());
 
-        group.MapDelete("/{id}", async (string id, DeploymentService svc, CancellationToken ct) =>
-            await svc.RequestDeleteAsync(id, ct) ? Results.Accepted($"/deployments/{id}") : Results.NotFound());
+        group.MapDelete("/{id}", async (string id, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
+            await Mine(id, user, svc, ct) is not null && await svc.RequestDeleteAsync(id, ct)
+                ? Results.Accepted($"/deployments/{id}") : Results.NotFound());
 
-        group.MapPost("/{id}/stop", async (string id, DeploymentService svc, CancellationToken ct) =>
-            ToResult(id, await svc.RequestStopAsync(id, ct)));
+        group.MapPost("/{id}/stop", async (string id, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
+            await Mine(id, user, svc, ct) is null ? Results.NotFound() : ToResult(id, await svc.RequestStopAsync(id, ct)));
 
         // Starts a stopped deployment or retries a failed one.
-        group.MapPost("/{id}/start", async (string id, DeploymentService svc, CancellationToken ct) =>
-            ToResult(id, await svc.RequestStartAsync(id, ct)));
+        group.MapPost("/{id}/start", async (string id, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
+            await Mine(id, user, svc, ct) is null ? Results.NotFound() : ToResult(id, await svc.RequestStartAsync(id, ct)));
 
         // Proxies one chat turn through the gateway, so browsers needn't reach it (or deal with CORS).
-        group.MapPost("/{id}/chat", async (string id, ChatRequest req, DeploymentService svc,
+        group.MapPost("/{id}/chat", async (string id, ChatRequest req, ClaimsPrincipal user, DeploymentService svc,
                                            IHttpClientFactory http, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(req.Prompt))
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["Prompt"] = ["Prompt is required."] });
-            if (await svc.GetAsync(id, ct) is not { } d) return Results.NotFound();
+            if (await Mine(id, user, svc, ct) is not { } d) return Results.NotFound();
             if (d.Status != DeploymentStatus.Ready)
                 return Results.Problem($"Deployment is {d.Status}, not Ready.", statusCode: StatusCodes.Status409Conflict);
 

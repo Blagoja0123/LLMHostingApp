@@ -14,7 +14,7 @@ public class DeploymentLifecycleTests
         public Action? ConflictOnce { get; set; }
         public Task AddAsync(ModelDeployment d, CancellationToken ct) { Items.Add(d); return Task.CompletedTask; }
         public Task<ModelDeployment?> GetAsync(string id, CancellationToken ct) => Task.FromResult(Items.FirstOrDefault(d => d.Id == id));
-        public Task<List<ModelDeployment>> ListAsync(CancellationToken ct) => Task.FromResult(Items.ToList());
+        public Task<List<ModelDeployment>> ListAsync(Guid ownerId, CancellationToken ct) => Task.FromResult(Items.Where(d => d.OwnerId == ownerId).ToList());
         public Task<List<ModelDeployment>> GetActiveAsync(CancellationToken ct) => Task.FromResult(
             Items.Where(d => d.Status is not (DeploymentStatus.Stopped or DeploymentStatus.Deleted)).ToList());
         public Task<bool> SaveChangesAsync(CancellationToken ct)
@@ -205,13 +205,13 @@ public class DeploymentLifecycleTests
     [InlineData("gpt2", true)] [InlineData("Qwen/Qwen2.5-0.5B-Instruct", true)]
     [InlineData("--trust-remote-code", false)] [InlineData("a/b/c", false)] [InlineData("has space", false)]
     public async Task Model_must_look_like_a_hugging_face_id(string model, bool valid) =>
-        Assert.Equal(valid, (await _service.CreateAsync(new(model, "vllm", 2048, 4, 1), default)).IsValid);
+        Assert.Equal(valid, (await _service.CreateAsync(new(model, "vllm", 2048, 4, 1), Guid.NewGuid(), default)).IsValid);
 
     [Fact]
     public async Task Requests_larger_than_the_gpu_limit_are_rejected()
     {
         _policy.MaxGpus = 2;
-        Assert.False((await _service.CreateAsync(new("gpt2", "vllm", 2048, 4, 4), default)).IsValid);
+        Assert.False((await _service.CreateAsync(new("gpt2", "vllm", 2048, 4, 4), Guid.NewGuid(), default)).IsValid);
     }
 
     [Fact]

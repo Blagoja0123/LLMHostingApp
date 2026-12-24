@@ -12,6 +12,7 @@ public class ModelDeployment
     public const int MaxStatusReasonLength = 1024;
 
     public string Id { get; set; } = default!;        // short slug, e.g. "a1b2c3d4", used in k8s names
+    public Guid? OwnerId { get; set; }                // the User who created it
     public string Model { get; set; } = default!;
     public string Backend { get; set; } = "vllm";     // "vllm" | "sglang" | "trtllm" | "sim"
     public int MaxModelLen { get; set; }

@@ -1,4 +1,5 @@
 using Infrastructure.Kubernetes;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
 using Repository;
 using Service;
@@ -12,6 +13,18 @@ builder.Services.AddRepository(builder.Configuration.GetConnectionString("Deploy
     ?? throw new InvalidOperationException("ConnectionStrings:Deployments is not configured"));
 builder.Services.AddSingleton(builder.Configuration.GetSection("Hosting").Get<HostingPolicy>() ?? new HostingPolicy());
 builder.Services.AddScoped<DeploymentService>();
+builder.Services.AddScoped<UserService>();
+
+// Sign-in is a cookie. The API answers 401/403 instead of redirecting to a login page.
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(o =>
+    {
+        o.Cookie.SameSite = SameSiteMode.Strict;   // other sites can't send requests as the user
+        o.ExpireTimeSpan = TimeSpan.FromDays(7);
+        o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = StatusCodes.Status401Unauthorized; return Task.CompletedTask; };
+        o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
+    });
+builder.Services.AddAuthorization();
 builder.Services.AddSingleton<DeploymentReconciler>();
 
 // "Fake" runs the full state machine without a cluster.
@@ -35,6 +48,9 @@ if (app.Environment.IsDevelopment())
 app.UseExceptionHandler();
 app.UseDefaultFiles();   // "/" serves wwwroot/index.html, the demo UI
 app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapAuthEndpoints();
 app.MapDeploymentEndpoints();
 
 app.Run();
