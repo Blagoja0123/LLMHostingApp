@@ -61,8 +61,8 @@
                     <div class="invalid-feedback d-block small" data-err="GpuCount"></div>
 
                     <button class="btn btn-primary w-100 mt-3" type="submit">Deploy</button>
-                    <div class="small text-muted mt-2">One GPU here: a second GPU deployment waits as
-                        <em>Unschedulable</em> until the first is deleted.</div>
+                    <div class="small text-muted mt-2">One GPU here: a second GPU deployment waits until the
+                        first is stopped or deleted.</div>
                 </form>
             </div>
         </div>
@@ -103,7 +103,8 @@
 <script>
 const $ = id => document.getElementById(id);
 const badge = { Pending: 'secondary', Provisioning: 'info', Loading: 'warning', Ready: 'success',
-                Failed: 'danger', Deleting: 'dark', Deleted: 'light' };
+                Failed: 'danger', Deleting: 'dark', Deleted: 'light',
+                Stopping: 'dark', Stopped: 'secondary', Restarting: 'info' };
 const el = (tag, props = {}, ...children) => {
     const e = Object.assign(document.createElement(tag), props);
     e.append(...children);
@@ -135,16 +136,24 @@ function renderRows() {
     const items = deployments.filter(d => showDeleted || d.status !== 'Deleted')
                              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     const rows = items.map(d => {
-        const del = el('button', { className: 'btn btn-outline-danger btn-sm', textContent: 'Delete',
-                                   disabled: d.status === 'Deleting' || d.status === 'Deleted' });
-        del.onclick = () => api('DELETE', `/deployments/${d.id}`).then(refresh).catch(e => alert(e.message));
+        const gone = d.status === 'Deleting' || d.status === 'Deleted';
+        const button = (text, style, method, path, disabled) => {
+            const b = el('button', { className: `btn btn-outline-${style} btn-sm ms-1`, textContent: text, disabled });
+            b.onclick = () => api(method, `/deployments/${d.id}${path}`).then(refresh).catch(e => alert(e.message));
+            return b;
+        };
+        // Start also retries a Failed deployment; Stop frees its GPU but keeps it.
+        const toggle = d.status === 'Stopped' || d.status === 'Failed'
+            ? button(d.status === 'Failed' ? 'Retry' : 'Start', 'success', 'POST', '/start', false)
+            : button('Stop', 'secondary', 'POST', '/stop', gone || ['Stopping', 'Restarting'].includes(d.status));
+        const del = button('Delete', 'danger', 'DELETE', '', gone);
         return el('tr', {},
             el('td', {}, el('code', { textContent: d.id })),
             el('td', {}, el('div', { textContent: d.model }), el('span', { className: 'badge text-bg-light border', textContent: d.backend })),
             el('td', {}, el('span', { className: `badge text-bg-${badge[d.status] ?? 'secondary'}`, textContent: d.status }),
                          el('div', { className: 'reason', textContent: d.statusReason ?? '' })),
             el('td', {}, el('code', { textContent: d.endpoint })),
-            el('td', { className: 'text-end' }, del));
+            el('td', { className: 'text-end text-nowrap' }, toggle, del));
     });
     $('rows').replaceChildren(...(rows.length ? rows
         : [el('tr', {}, el('td', { colSpan: 5, className: 'text-muted', textContent: 'No deployments yet.' }))]));
