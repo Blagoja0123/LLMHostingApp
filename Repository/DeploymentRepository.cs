@@ -9,15 +9,15 @@ public interface IDeploymentRepository
     Task AddAsync(ModelDeployment d, CancellationToken ct);
     Task<ModelDeployment?> GetAsync(string id, CancellationToken ct);
     Task<List<ModelDeployment>> ListAsync(CancellationToken ct);
-    /// <summary>Deployments the reconciler still has work to do on.</summary>
+    /// <summary>Deployments the reconciler looks after: all except Stopped and Deleted.</summary>
     Task<List<ModelDeployment>> GetActiveAsync(CancellationToken ct);
-    Task SaveChangesAsync(CancellationToken ct);
+    /// <summary>False if someone else changed the deployment first; it then holds the current database values.</summary>
+    Task<bool> SaveChangesAsync(CancellationToken ct);
 }
 
 public class DeploymentRepository(DeploymentsDbContext db) : IDeploymentRepository
 {
-    private static readonly DeploymentStatus[] Active =
-        [DeploymentStatus.Pending, DeploymentStatus.Provisioning, DeploymentStatus.Loading, DeploymentStatus.Deleting];
+    private static readonly DeploymentStatus[] Inactive = [DeploymentStatus.Stopped, DeploymentStatus.Deleted];
 
     public async Task AddAsync(ModelDeployment d, CancellationToken ct)
     {
@@ -33,9 +33,21 @@ public class DeploymentRepository(DeploymentsDbContext db) : IDeploymentReposito
                       .OrderByDescending(d => d.CreatedAt).ToListAsync(ct);
 
     public Task<List<ModelDeployment>> GetActiveAsync(CancellationToken ct) =>
-        db.Deployments.Where(d => Active.Contains(d.Status)).ToListAsync(ct);
+        db.Deployments.Where(d => !Inactive.Contains(d.Status)).ToListAsync(ct);
 
-    public Task SaveChangesAsync(CancellationToken ct) => db.SaveChangesAsync(ct);
+    public async Task<bool> SaveChangesAsync(CancellationToken ct)
+    {
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException e)
+        {
+            foreach (var entry in e.Entries) await entry.ReloadAsync(ct);
+            return false;
+        }
+    }
 }
 
 public static class RepositoryServiceCollectionExtensions

@@ -60,6 +60,7 @@ namespace Repository.Migrations
                         .HasColumnType("character varying(1024)");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone");
 
                     b.HasKey("Id");

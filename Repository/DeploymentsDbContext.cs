@@ -17,7 +17,9 @@ public class DeploymentsDbContext(DbContextOptions<DeploymentsDbContext> options
             e.Property(d => d.Model).HasMaxLength(256).IsRequired();
             e.Property(d => d.Backend).HasMaxLength(16).IsRequired();
             e.Property(d => d.Status).HasConversion<string>().HasMaxLength(16);
-            e.Property(d => d.StatusReason).HasMaxLength(1024);
+            e.Property(d => d.StatusReason).HasMaxLength(ModelDeployment.MaxStatusReasonLength);
+            // Every status change moves UpdatedAt, so concurrent changes (user vs. reconciler) are detected.
+            e.Property(d => d.UpdatedAt).IsConcurrencyToken();
             e.Ignore(d => d.EndpointPath);
             e.HasIndex(d => d.Status);
         });

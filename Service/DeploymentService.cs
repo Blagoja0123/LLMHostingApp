@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Domain;
 using Repository;
 
@@ -10,7 +11,9 @@ public record CreateDeploymentResult(ModelDeployment? Deployment, Dictionary<str
     public bool IsValid => Errors.Count == 0;
 }
 
-public class DeploymentService(IDeploymentRepository repo)
+public enum ActionResult { Accepted, NotFound, Conflict }
+
+public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy policy)
 {
     public static readonly string[] Backends = ["vllm", "sglang", "trtllm", "sim"];
     public static readonly string[] GpuBackends = ["vllm", "sglang", "trtllm"];
@@ -42,25 +45,56 @@ public class DeploymentService(IDeploymentRepository repo)
     public Task<List<ModelDeployment>> ListAsync(CancellationToken ct) => repo.ListAsync(ct);
 
     /// <summary>Marks the deployment for deletion; the reconciler tears it down. False if it doesn't exist.</summary>
-    public async Task<bool> RequestDeleteAsync(string id, CancellationToken ct)
+    public async Task<bool> RequestDeleteAsync(string id, CancellationToken ct) =>
+        await ChangeStatusAsync(id, _ => DeploymentStatus.Deleting, ct) == ActionResult.Accepted;
+
+    /// <summary>Releases the GPUs but keeps the deployment, so it can be started again.</summary>
+    public Task<ActionResult> RequestStopAsync(string id, CancellationToken ct) =>
+        ChangeStatusAsync(id, s => s switch
+        {
+            DeploymentStatus.Deleting => null,
+            DeploymentStatus.Stopped => s,
+            _ => DeploymentStatus.Stopping,
+        }, ct);
+
+    /// <summary>Starts a stopped deployment or retries a failed one. No effect if it is already starting or running.</summary>
+    public Task<ActionResult> RequestStartAsync(string id, CancellationToken ct) =>
+        ChangeStatusAsync(id, s => s switch
+        {
+            DeploymentStatus.Deleting or DeploymentStatus.Stopping => null,
+            DeploymentStatus.Stopped => DeploymentStatus.Pending,
+            DeploymentStatus.Failed => DeploymentStatus.Restarting,   // clear the failed runtime first
+            _ => s,
+        }, ct);
+
+    /// <param name="next">The status to move to: the same one if there is nothing to do, null if not allowed.</param>
+    private async Task<ActionResult> ChangeStatusAsync(string id, Func<DeploymentStatus, DeploymentStatus?> next, CancellationToken ct)
     {
         var d = await repo.GetAsync(id, ct);
-        if (d is null || d.Status == DeploymentStatus.Deleted) return false;
-        if (d.Status != DeploymentStatus.Deleting)
+        while (d is not null && d.Status != DeploymentStatus.Deleted)
         {
-            d.SetStatus(DeploymentStatus.Deleting);
-            await repo.SaveChangesAsync(ct);
+            if (next(d.Status) is not { } target) return ActionResult.Conflict;
+            if (target == d.Status) return ActionResult.Accepted;
+            d.SetStatus(target);
+            if (await repo.SaveChangesAsync(ct)) return ActionResult.Accepted;
+            // The reconciler got in first and d now has its values: decide again.
         }
-        return true;
+        return ActionResult.NotFound;
     }
 
-    private static Dictionary<string, string[]> Validate(CreateDeploymentRequest req)
+    /// <summary>Hugging Face id: "name" or "org/name". Can't start with "-", which an engine would read as a flag.</summary>
+    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?\z")]
+    private static partial Regex ModelIdRegex();
+
+    private Dictionary<string, string[]> Validate(CreateDeploymentRequest req)
     {
         var errors = new Dictionary<string, string[]>();
         void Error(string field, string message) => errors[field] = [message];
 
         if (string.IsNullOrWhiteSpace(req.Model) || req.Model.Length > 256)
             Error(nameof(req.Model), "Model is required (max 256 chars), e.g. \"Qwen/Qwen2.5-0.5B-Instruct\".");
+        else if (!ModelIdRegex().IsMatch(req.Model.Trim()))
+            Error(nameof(req.Model), "Model must be a Hugging Face id, e.g. \"Qwen/Qwen2.5-0.5B-Instruct\".");
         if (!Backends.Contains(req.Backend))
             Error(nameof(req.Backend), $"Backend must be one of: {string.Join(", ", Backends)}.");
         if (req.MaxModelLen is < 256 or > 1_048_576)
@@ -71,6 +105,8 @@ public class DeploymentService(IDeploymentRepository repo)
         if (GpuBackends.Contains(req.Backend) && (req.GpuCount < 1 || req.GpuCount > 8 || (req.GpuCount & (req.GpuCount - 1)) != 0))
             Error(nameof(req.GpuCount),
                 $"GpuCount must be 1, 2, 4 or 8 for GPU backends ({string.Join(", ", GpuBackends)}) (tensor parallelism).");
+        else if (req.GpuCount > policy.MaxGpus)
+            Error(nameof(req.GpuCount), $"GpuCount can't exceed the {policy.MaxGpus} GPU(s) available for hosting.");
         if (req.Backend == "sim" && req.GpuCount != 0)
             Error(nameof(req.GpuCount), "GpuCount must be 0 for the sim backend.");
 

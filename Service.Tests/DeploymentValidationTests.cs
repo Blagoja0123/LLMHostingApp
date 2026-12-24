@@ -12,11 +12,11 @@ public class DeploymentValidationTests
         public Task<ModelDeployment?> GetAsync(string id, CancellationToken ct) => Task.FromResult(Items.FirstOrDefault(d => d.Id == id));
         public Task<List<ModelDeployment>> ListAsync(CancellationToken ct) => Task.FromResult(Items.ToList());
         public Task<List<ModelDeployment>> GetActiveAsync(CancellationToken ct) => Task.FromResult(Items.ToList());
-        public Task SaveChangesAsync(CancellationToken ct) => Task.CompletedTask;
+        public Task<bool> SaveChangesAsync(CancellationToken ct) => Task.FromResult(true);
     }
 
     private static Task<CreateDeploymentResult> Create(string backend, int gpus) =>
-        new DeploymentService(new InMemoryRepo()).CreateAsync(
+        new DeploymentService(new InMemoryRepo(), new HostingPolicy()).CreateAsync(
             new("Qwen/Qwen2.5-0.5B-Instruct", backend, 2048, 4, gpus), CancellationToken.None);
 
     [Theory]

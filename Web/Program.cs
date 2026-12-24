@@ -10,7 +10,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddProblemDetails();
 builder.Services.AddRepository(builder.Configuration.GetConnectionString("Deployments")
     ?? throw new InvalidOperationException("ConnectionStrings:Deployments is not configured"));
+builder.Services.AddSingleton(builder.Configuration.GetSection("Hosting").Get<HostingPolicy>() ?? new HostingPolicy());
 builder.Services.AddScoped<DeploymentService>();
+builder.Services.AddSingleton<DeploymentReconciler>();
 
 // "Fake" runs the full state machine without a cluster.
 if (builder.Configuration["Orchestrator"] == "Fake")
