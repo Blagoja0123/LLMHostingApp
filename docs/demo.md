@@ -25,21 +25,28 @@ deploy/run-demo.sh            # port-forward + app; Ctrl-C stops both
 
 Open http://localhost:5234 and do the following:
 
-1. **Deploy.** Keep `Qwen/Qwen2.5-0.5B-Instruct`, pick a backend and click Deploy. The row goes
+1. **Sign in.** Enter an email and a password of at least 8 characters, then click *Create account* the first time and
+   *Sign in* after that. Each user sees and controls only their own deployments; someone else's deployment answers 404.
+   Deployments created before accounts existed have no owner, so they show up for nobody (the reconciler still runs
+   them; remove them from the database if they're in the way).
+2. **Deploy.** Keep `Qwen/Qwen2.5-0.5B-Instruct`, pick a backend and click Deploy. The row goes
    `Pending → Provisioning → Loading → Ready`, and the reason column shows what Kubernetes is doing
    (`ContainerCreating`, then nothing while the model loads). Approximate time to Ready on an RTX 4060 with the image
    preloaded: vLLM about 1–2 min, SGLang about 1–2 min, TRT-LLM about 2–4 min. The first run of each backend also
    downloads the model from Hugging Face.
-2. **Chat.** Pick the Ready deployment in the chat panel and send a prompt. The reply shows the backend, latency and
+3. **Chat.** Pick the Ready deployment in the chat panel and send a prompt. The reply shows the backend, latency and
    token count.
-3. **One GPU at a time.** Deploy a second GPU model while the first is running. It stays `Provisioning` with
-   `Unschedulable: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu`, and it starts by itself once you delete the
-   first.
-4. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
-5. **Delete.** Click Delete. The Deployment, Service and HTTPRoute are removed, because the latter two are owned by the
+4. **One GPU at a time.** Deploy a second GPU model while the first is running. It stays `Provisioning` with
+   `Unschedulable: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu`, and it starts by itself once you stop or
+   delete the first. The GPU is shared by all users.
+5. **Stop, start, retry.** *Stop* frees the GPU but keeps the deployment; *Start* brings it back. A Failed deployment
+   shows *Retry*, which tears down the broken pod and starts again.
+6. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
+7. **Delete.** Click Delete. The Deployment, Service and HTTPRoute are removed, because the latter two are owned by the
    Deployment.
 
-The same flow as a script, for all three backends in turn, ending with a summary table:
+The same flow as a script, for all three backends in turn, ending with a summary table. It signs in as
+`demo@example.com` (creating the account if needed; override with `DEMO_EMAIL` and `DEMO_PASSWORD`):
 
 ```
 deploy/demo-all-backends.sh               # or: deploy/demo-all-backends.sh trtllm

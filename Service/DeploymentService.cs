@@ -18,7 +18,7 @@ public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy
     public static readonly string[] Backends = ["vllm", "sglang", "trtllm", "sim"];
     public static readonly string[] GpuBackends = ["vllm", "sglang", "trtllm"];
 
-    public async Task<CreateDeploymentResult> CreateAsync(CreateDeploymentRequest req, CancellationToken ct)
+    public async Task<CreateDeploymentResult> CreateAsync(CreateDeploymentRequest req, Guid ownerId, CancellationToken ct)
     {
         var errors = Validate(req);
         if (errors.Count > 0) return new(null, errors);
@@ -27,6 +27,7 @@ public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy
         var d = new ModelDeployment
         {
             Id = ModelDeployment.NewId(),
+            OwnerId = ownerId,
             Model = req.Model.Trim(),
             Backend = req.Backend,
             MaxModelLen = req.MaxModelLen,
@@ -42,7 +43,7 @@ public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy
 
     public Task<ModelDeployment?> GetAsync(string id, CancellationToken ct) => repo.GetAsync(id, ct);
 
-    public Task<List<ModelDeployment>> ListAsync(CancellationToken ct) => repo.ListAsync(ct);
+    public Task<List<ModelDeployment>> ListAsync(Guid ownerId, CancellationToken ct) => repo.ListAsync(ownerId, ct);
 
     /// <summary>Marks the deployment for deletion; the reconciler tears it down. False if it doesn't exist.</summary>
     public async Task<bool> RequestDeleteAsync(string id, CancellationToken ct) =>

@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>LLM Hosting demo</title>
+    <title>LLM Hosting</title>
     <link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.min.css">
     <style>
         body { background: #f6f7f9; }
@@ -20,11 +20,31 @@
 </head>
 <body>
 <nav class="navbar bg-dark navbar-dark mb-4">
-    <div class="container"><span class="navbar-brand">LLM Hosting <small class="text-white-50">demo</small></span>
-        <span class="text-white-50 small">UI → API → reconciler → Kubernetes → Envoy Gateway → engine</span></div>
+    <div class="container"><span class="navbar-brand">LLM Hosting</span>
+        <span id="who" class="text-white-50 small d-none"><span id="who-email"></span>
+            <button class="btn btn-sm btn-outline-light ms-2" id="logout">Sign out</button></span></div>
 </nav>
 
-<div class="container">
+<div class="container d-none" id="auth">
+    <div class="card p-4 mx-auto" style="max-width: 24rem">
+        <h5 class="mb-3">Sign in or create an account</h5>
+        <form id="auth-form" novalidate>
+            <label class="form-label small mb-1" for="email">Email</label>
+            <input class="form-control mb-1" id="email" type="email" autocomplete="username">
+            <div class="invalid-feedback d-block small mb-2" data-auth-err="Email"></div>
+            <label class="form-label small mb-1" for="password">Password</label>
+            <input class="form-control mb-1" id="password" type="password" autocomplete="current-password">
+            <div class="invalid-feedback d-block small mb-2" data-auth-err="Password"></div>
+            <div class="d-flex gap-2 mt-3">
+                <button class="btn btn-primary flex-fill" type="submit" value="login">Sign in</button>
+                <button class="btn btn-outline-primary flex-fill" type="submit" value="register">Create account</button>
+            </div>
+            <div class="text-danger small mt-2" id="auth-error"></div>
+        </form>
+    </div>
+</div>
+
+<div class="container d-none" id="app">
     <div class="row g-4">
         <div class="col-lg-4">
             <div class="card p-3">
@@ -115,6 +135,7 @@ async function api(method, url, body) {
     const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {},
                                    body: body ? JSON.stringify(body) : undefined });
     const data = res.status === 204 ? null : await res.json().catch(() => null);
+    if (res.status === 401 && !url.startsWith('/auth/')) showAuth();
     if (!res.ok) throw Object.assign(new Error(data?.detail || data?.title || res.statusText), { data, status: res.status });
     return data;
 }
@@ -123,6 +144,7 @@ async function api(method, url, body) {
 let deployments = [];
 
 async function refresh() {
+    if (!signedIn) return;
     try {
         deployments = await api('GET', '/deployments');
         $('list-error').textContent = '';
@@ -215,7 +237,45 @@ $('chat-form').onsubmit = async ev => {
     finally { $('send').disabled = false; $('prompt').focus(); }
 };
 
-refresh();
+// --- account -----------------------------------------------------------------
+let signedIn = false;
+
+function showApp(user) {
+    signedIn = true;
+    $('who-email').textContent = user.email;
+    $('who').classList.remove('d-none'); $('app').classList.remove('d-none'); $('auth').classList.add('d-none');
+    refresh();
+}
+
+function showAuth() {
+    signedIn = false;
+    deployments = [];
+    $('chat-log').replaceChildren(el('div', { className: 'text-muted small', id: 'chat-empty',
+                                              textContent: 'Pick a Ready deployment and say hello.' }));
+    $('who').classList.add('d-none'); $('app').classList.add('d-none'); $('auth').classList.remove('d-none');
+}
+
+$('auth-form').onsubmit = async ev => {
+    ev.preventDefault();
+    document.querySelectorAll('[data-auth-err]').forEach(e => e.textContent = '');
+    $('auth-error').textContent = '';
+    try {
+        const user = await api('POST', `/auth/${ev.submitter.value}`, { email: $('email').value, password: $('password').value });
+        $('password').value = '';
+        showApp(user);
+    } catch (e) {
+        const errors = e.data?.errors ?? {};
+        for (const [field, msgs] of Object.entries(errors)) {
+            const slot = document.querySelector(`[data-auth-err="${field}"]`);
+            if (slot) slot.textContent = msgs.join(' ');
+        }
+        if (!Object.keys(errors).length) $('auth-error').textContent = e.message;
+    }
+};
+
+$('logout').onclick = () => api('POST', '/auth/logout').finally(showAuth);
+
+api('GET', '/auth/me').then(showApp).catch(showAuth);
 setInterval(refresh, 3000);
 </script>
 </body>

@@ -6,6 +6,7 @@ namespace Repository;
 public class DeploymentsDbContext(DbContextOptions<DeploymentsDbContext> options) : DbContext(options)
 {
     public DbSet<ModelDeployment> Deployments => Set<ModelDeployment>();
+    public DbSet<User> Users => Set<User>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -22,6 +23,16 @@ public class DeploymentsDbContext(DbContextOptions<DeploymentsDbContext> options
             e.Property(d => d.UpdatedAt).IsConcurrencyToken();
             e.Ignore(d => d.EndpointPath);
             e.HasIndex(d => d.Status);
+            e.HasIndex(d => d.OwnerId);
+            e.HasOne<User>().WithMany().HasForeignKey(d => d.OwnerId);
+        });
+
+        b.Entity<User>(e =>
+        {
+            e.ToTable("users");
+            e.Property(u => u.Email).HasMaxLength(256).IsRequired();
+            e.Property(u => u.PasswordHash).HasMaxLength(256).IsRequired();
+            e.HasIndex(u => u.Email).IsUnique();
         });
     }
 }
