@@ -44,6 +44,13 @@ public static class DeploymentEndpoints
         group.MapDelete("/{id}", async (string id, DeploymentService svc, CancellationToken ct) =>
             await svc.RequestDeleteAsync(id, ct) ? Results.Accepted($"/deployments/{id}") : Results.NotFound());
 
+        group.MapPost("/{id}/stop", async (string id, DeploymentService svc, CancellationToken ct) =>
+            ToResult(id, await svc.RequestStopAsync(id, ct)));
+
+        // Starts a stopped deployment or retries a failed one.
+        group.MapPost("/{id}/start", async (string id, DeploymentService svc, CancellationToken ct) =>
+            ToResult(id, await svc.RequestStartAsync(id, ct)));
+
         // Proxies one chat turn through the gateway, so browsers needn't reach it (or deal with CORS).
         group.MapPost("/{id}/chat", async (string id, ChatRequest req, DeploymentService svc,
                                            IHttpClientFactory http, CancellationToken ct) =>
@@ -77,4 +84,11 @@ public static class DeploymentEndpoints
 
         return app;
     }
+
+    private static IResult ToResult(string id, ActionResult result) => result switch
+    {
+        ActionResult.Accepted => Results.Accepted($"/deployments/{id}"),
+        ActionResult.NotFound => Results.NotFound(),
+        _ => Results.Problem("The deployment is still being stopped or deleted.", statusCode: StatusCodes.Status409Conflict),
+    };
 }
