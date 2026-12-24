@@ -30,9 +30,11 @@ public class DeploymentLifecycleTests
     {
         public Dictionary<string, RuntimeState> States { get; } = [];
         public HashSet<string> Broken { get; } = [];
+        public List<string> Applied { get; } = [];
         public Task ApplyAsync(ModelDeployment d, CancellationToken ct)
         {
             if (Broken.Contains(d.Id)) throw new InvalidOperationException("boom");
+            Applied.Add(d.Id);
             States.TryAdd(d.Id, new(RuntimePhase.Starting));
             return Task.CompletedTask;
         }
@@ -80,6 +82,16 @@ public class DeploymentLifecycleTests
         await Pass();
         Assert.Equal(DeploymentStatus.Provisioning, d.Status);
         Assert.Contains("a", _runtime.States.Keys);
+    }
+
+    [Fact]
+    public async Task Running_deployment_is_applied_again_once_per_run()
+    {
+        var d = Add("a", DeploymentStatus.Ready, new(RuntimePhase.Ready));
+        await Pass();
+        await Pass();
+        Assert.Equal(1, _runtime.Applied.Count(id => id == "a"));
+        Assert.Equal(DeploymentStatus.Ready, d.Status);
     }
 
     [Fact]

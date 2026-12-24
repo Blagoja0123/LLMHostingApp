@@ -41,9 +41,14 @@ Open http://localhost:5234 and do the following:
    delete the first. The GPU is shared by all users.
 5. **Stop, start, retry.** *Stop* frees the GPU but keeps the deployment; *Start* brings it back. A Failed deployment
    shows *Retry*, which tears down the broken pod and starts again.
-6. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
-7. **Delete.** Click Delete. The Deployment, Service and HTTPRoute are removed, because the latter two are owned by the
-   Deployment.
+6. **API keys.** Create a key in the *API keys* card. It's shown once, with a ready-to-paste `curl` command. Your
+   deployments' endpoints (`http://localhost:8888/d/{id}/v1`) accept only your keys, sent as
+   `Authorization: Bearer <key>`, so any OpenAI client works with `base_url` set to the endpoint and `api_key` set to
+   the key. Without a key, or with someone else's, the gateway answers 401. *Revoke* takes effect within a second or
+   two.
+7. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
+8. **Delete.** Click Delete. The Deployment, Service, HTTPRoute and SecurityPolicy are removed, because the others are
+   owned by the Deployment.
 
 The same flow as a script, for all three backends in turn, ending with a summary table. It signs in as
 `demo@example.com` (creating the account if needed; override with `DEMO_EMAIL` and `DEMO_PASSWORD`):
@@ -51,6 +56,20 @@ The same flow as a script, for all three backends in turn, ending with a summary
 ```
 deploy/demo-all-backends.sh               # or: deploy/demo-all-backends.sh trtllm
 ```
+
+## How the gateway checks keys
+
+Envoy Gateway checks keys itself; requests without a valid key never reach an engine.
+
+- **Per user:** each user's keys live in a Kubernetes Secret, `llm-keys-{userId}` (key id → key). The database stores
+  only each key's name and first characters.
+- **Per deployment:** each deployment gets a `SecurityPolicy` (`apiKeyAuth`) on its HTTPRoute. It accepts the owner's
+  Secret plus `llm-keys-platform`, the app's own key used by the chat panel. The key is stripped before the request is
+  forwarded, so engines never see it. The policy is created before the route, and it's removed along with the
+  deployment.
+- **Existing deployments:** on startup the app re-applies every running deployment once, so deployments created before
+  this feature get their policy too.
+- **Limitation:** if the cluster is recreated, the Secrets are gone. Users then need to create new keys.
 
 ## Without a GPU
 

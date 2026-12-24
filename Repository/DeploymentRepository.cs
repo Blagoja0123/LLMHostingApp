@@ -78,6 +78,34 @@ public class UserRepository(DeploymentsDbContext db) : IUserRepository
     }
 }
 
+public interface IApiKeyRepository
+{
+    Task AddAsync(ApiKey key, CancellationToken ct);
+    Task<ApiKey?> GetAsync(Guid id, CancellationToken ct);
+    Task<List<ApiKey>> ListAsync(Guid userId, CancellationToken ct);
+    Task DeleteAsync(ApiKey key, CancellationToken ct);
+}
+
+public class ApiKeyRepository(DeploymentsDbContext db) : IApiKeyRepository
+{
+    public async Task AddAsync(ApiKey key, CancellationToken ct)
+    {
+        db.ApiKeys.Add(key);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public Task<ApiKey?> GetAsync(Guid id, CancellationToken ct) => db.ApiKeys.FirstOrDefaultAsync(k => k.Id == id, ct);
+
+    public Task<List<ApiKey>> ListAsync(Guid userId, CancellationToken ct) =>
+        db.ApiKeys.Where(k => k.UserId == userId).OrderBy(k => k.CreatedAt).ToListAsync(ct);
+
+    public async Task DeleteAsync(ApiKey key, CancellationToken ct)
+    {
+        db.ApiKeys.Remove(key);
+        await db.SaveChangesAsync(ct);
+    }
+}
+
 public static class RepositoryServiceCollectionExtensions
 {
     public static IServiceCollection AddRepository(this IServiceCollection services, string connectionString)
@@ -85,6 +113,7 @@ public static class RepositoryServiceCollectionExtensions
         services.AddDbContext<DeploymentsDbContext>(o => o.UseNpgsql(connectionString));
         services.AddScoped<IDeploymentRepository, DeploymentRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IApiKeyRepository, ApiKeyRepository>();
         return services;
     }
 }

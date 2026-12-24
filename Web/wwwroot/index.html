@@ -16,6 +16,7 @@
         .msg.err { background: #f8d7da; color: #842029; }
         .meta { font-size: .75rem; color: #6c757d; margin: -.25rem 0 .5rem; }
         code { font-size: .8rem; }
+        #new-key pre { white-space: pre-wrap; word-break: break-all; font-size: .75rem; margin: .5rem 0 0; }
     </style>
 </head>
 <body>
@@ -84,6 +85,23 @@
                     <div class="small text-muted mt-2">One GPU here: a second GPU deployment waits until the
                         first is stopped or deleted.</div>
                 </form>
+            </div>
+
+            <div class="card p-3 mt-4">
+                <h5 class="mb-1">API keys</h5>
+                <div class="small text-muted mb-2">Call your deployments' endpoints with
+                    <code>Authorization: Bearer &lt;key&gt;</code>, e.g. from any OpenAI client.</div>
+                <ul class="list-group list-group-flush mb-2" id="keys"></ul>
+                <form id="key-form" class="d-flex gap-2" novalidate>
+                    <input class="form-control form-control-sm" id="key-name" placeholder="Key name, e.g. laptop">
+                    <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">Create key</button>
+                </form>
+                <div class="invalid-feedback d-block small" id="key-error"></div>
+                <div class="alert alert-success small mt-2 mb-0 d-none" id="new-key">
+                    <strong>Copy this key now.</strong> It won't be shown again.
+                    <pre><code id="new-key-value"></code></pre>
+                    <pre><code id="new-key-example"></code></pre>
+                </div>
             </div>
         </div>
 
@@ -237,6 +255,37 @@ $('chat-form').onsubmit = async ev => {
     finally { $('send').disabled = false; $('prompt').focus(); }
 };
 
+// --- API keys ----------------------------------------------------------------
+async function refreshKeys() {
+    const keys = await api('GET', '/api-keys').catch(() => []);
+    $('keys').replaceChildren(...(keys.length ? keys.map(k => {
+        const revoke = el('button', { className: 'btn btn-outline-danger btn-sm', textContent: 'Revoke' });
+        revoke.onclick = () => confirm(`Revoke "${k.name}"? Anything using it stops working.`)
+            && api('DELETE', `/api-keys/${k.id}`).then(refreshKeys).catch(e => alert(e.message));
+        return el('li', { className: 'list-group-item d-flex align-items-center px-0' },
+            el('div', { className: 'me-auto' }, el('div', { textContent: k.name }),
+               el('code', { className: 'text-muted', textContent: `${k.prefix}…` })),
+            revoke);
+    }) : [el('li', { className: 'list-group-item px-0 small text-muted', textContent: 'No keys yet.' })]));
+}
+
+$('key-form').onsubmit = async ev => {
+    ev.preventDefault();
+    $('key-error').textContent = '';
+    try {
+        const k = await api('POST', '/api-keys', { name: $('key-name').value });
+        const d = deployments.find(x => x.status === 'Ready');
+        $('new-key-value').textContent = k.key;
+        $('new-key-example').textContent =
+            `curl ${d ? d.endpoint : 'http://localhost:8888/d/<id>/v1'}/chat/completions \\\n` +
+            `  -H "Authorization: Bearer ${k.key}" -H "Content-Type: application/json" \\\n` +
+            `  -d '{"model":"${d ? d.model : '<model>'}","messages":[{"role":"user","content":"Hello"}]}'`;
+        $('new-key').classList.remove('d-none');
+        $('key-name').value = '';
+        refreshKeys();
+    } catch (e) { $('key-error').textContent = e.data?.errors?.Name?.join(' ') ?? e.message; }
+};
+
 // --- account -----------------------------------------------------------------
 let signedIn = false;
 
@@ -245,11 +294,13 @@ function showApp(user) {
     $('who-email').textContent = user.email;
     $('who').classList.remove('d-none'); $('app').classList.remove('d-none'); $('auth').classList.add('d-none');
     refresh();
+    refreshKeys();
 }
 
 function showAuth() {
     signedIn = false;
     deployments = [];
+    $('new-key').classList.add('d-none');   // a key shown once must not survive a sign-out
     $('chat-log').replaceChildren(el('div', { className: 'text-muted small', id: 'chat-empty',
                                               textContent: 'Pick a Ready deployment and say hello.' }));
     $('who').classList.add('d-none'); $('app').classList.add('d-none'); $('auth').classList.remove('d-none');
