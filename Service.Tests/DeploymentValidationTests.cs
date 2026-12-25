@@ -16,7 +16,7 @@ public class DeploymentValidationTests
     }
 
     private static Task<CreateDeploymentResult> Create(string backend, int gpus) =>
-        new DeploymentService(new InMemoryRepo(), new HostingPolicy()).CreateAsync(
+        new DeploymentService(new InMemoryRepo(), new HostingPolicy(), new FakeCatalog(), new Service.Orchestration.FakeHfTokenStore()).CreateAsync(
             new("Qwen/Qwen2.5-0.5B-Instruct", backend, 2048, 4, gpus), Guid.NewGuid(), CancellationToken.None);
 
     [Theory]

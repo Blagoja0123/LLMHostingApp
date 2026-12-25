@@ -46,15 +46,10 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
                                 ? new() { Limits = new Dictionary<string, ResourceQuantity> {
                                     ["nvidia.com/gpu"] = new(d.GpuCount.ToString()) } }
                                 : null,
-                            VolumeMounts = engine.RequiresGpu
-                                ? [ new V1VolumeMount { Name = "dshm", MountPath = "/dev/shm" } ]
-                                : null
+                            Env = engine.RequiresGpu ? BuildEnv(d) : null,
+                            VolumeMounts = engine.RequiresGpu ? BuildMounts() : null
                         } ],
-                        // GPU engines use shared memory for NCCL / tensor-parallel workers; the 64Mi default is too small.
-                        Volumes = engine.RequiresGpu
-                            ? [ new V1Volume { Name = "dshm", EmptyDir = new() {
-                                Medium = "Memory", SizeLimit = new ResourceQuantity(_opt.ShmSize) } } ]
-                            : null } } } };
+                        Volumes = engine.RequiresGpu ? BuildVolumes() : null } } } };
 
         var created = await CreateOrReadAsync(
             () => k8s.AppsV1.CreateNamespacedDeploymentAsync(deployment, Ns, cancellationToken: ct),
@@ -120,6 +115,36 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
                 propagationPolicy: "Background", cancellationToken: ct);
         }
         catch (HttpOperationException e) when (e.Response.StatusCode == HttpStatusCode.NotFound) { }
+    }
+
+    private bool HasCache => !string.IsNullOrEmpty(_opt.ModelCacheClaim);
+
+    private List<V1EnvVar> BuildEnv(ModelDeployment d)
+    {
+        var env = new List<V1EnvVar>();
+        // Downloads (and vLLM's compile cache) go to the shared volume, so the next start skips them.
+        if (HasCache)
+            env.AddRange([ new V1EnvVar { Name = "HF_HOME", Value = "/cache/huggingface" },
+                           new V1EnvVar { Name = "XDG_CACHE_HOME", Value = "/cache" } ]);
+        // The owner's token, for gated models. Optional: most models don't need one.
+        if (d.OwnerId is { } ownerId)
+            env.Add(new V1EnvVar { Name = "HF_TOKEN", ValueFrom = new() { SecretKeyRef = new() {
+                Name = KubernetesHfTokenStore.SecretName(ownerId), Key = KubernetesHfTokenStore.TokenKey, Optional = true } } });
+        return env;
+    }
+
+    private List<V1VolumeMount> BuildMounts() => HasCache
+        ? [ new() { Name = "dshm", MountPath = "/dev/shm" }, new() { Name = "cache", MountPath = "/cache" } ]
+        : [ new() { Name = "dshm", MountPath = "/dev/shm" } ];
+
+    // GPU engines use shared memory for NCCL / tensor-parallel workers; the 64Mi default is too small.
+    private List<V1Volume> BuildVolumes()
+    {
+        var volumes = new List<V1Volume> {
+            new() { Name = "dshm", EmptyDir = new() { Medium = "Memory", SizeLimit = new ResourceQuantity(_opt.ShmSize) } } };
+        if (HasCache)
+            volumes.Add(new() { Name = "cache", PersistentVolumeClaim = new() { ClaimName = _opt.ModelCacheClaim } });
+        return volumes;
     }
 
     private V1Service BuildService(ModelDeployment d, Dictionary<string, string> labels, V1OwnerReference owner) => new() {

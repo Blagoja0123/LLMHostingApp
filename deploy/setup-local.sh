@@ -13,6 +13,7 @@ helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm --version "$EG
 kubectl wait --timeout=5m -n envoy-gateway-system deployment/envoy-gateway --for=condition=Available
 
 kubectl apply -f "$(dirname "$0")/gateway.yaml"
+kubectl apply -f "$(dirname "$0")/model-cache.yaml"
 # Not condition=Programmed: kind has no LoadBalancer provider, so the Gateway stays
 # Programmed=False/AddressNotAssigned forever. Traffic goes through port-forward.sh instead.
 kubectl wait --timeout=2m gateway/llm-gateway --for=condition=Accepted

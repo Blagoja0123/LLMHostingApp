@@ -18,5 +18,9 @@ trap 'kill $PF 2>/dev/null || true' EXIT
 # 2Gi /dev/shm: the 16Gi default is too much for a 15 GB laptop.
 export ConnectionStrings__Deployments="Host=localhost;Port=5433;Database=llmhosting_gpu;Username=postgres;Password=dev"
 export Kubernetes__ShmSize=2Gi
+# One 8 GiB GPU: queue a second GPU deployment, and reject models that won't fit before trying.
+export Hosting__MaxGpus=1
+export Hosting__GpuMemoryGiB=8
+kubectl apply -f deploy/model-cache.yaml >/dev/null   # clusters set up before the cache existed
 echo "UI: http://localhost:5234   gateway: http://localhost:8888"
 dotnet run --project Web --launch-profile http --no-launch-browser

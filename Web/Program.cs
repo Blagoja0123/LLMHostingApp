@@ -33,11 +33,19 @@ if (builder.Configuration["Orchestrator"] == "Fake")
 {
     builder.Services.AddSingleton<IInferenceOrchestrator, FakeOrchestrator>();
     builder.Services.AddSingleton<IGatewayKeyStore, FakeGatewayKeyStore>();
+    builder.Services.AddSingleton<IHfTokenStore, FakeHfTokenStore>();
 }
 else
     builder.Services.AddKubernetesOrchestration(builder.Configuration);
 
 builder.Services.AddHostedService<Reconciler>();
+// Model lookups before deploying; redirects are followed by hand so the user's token survives them.
+builder.Services.AddHttpClient<IModelCatalog, HuggingFaceCatalog>(c =>
+    {
+        c.BaseAddress = new Uri("https://huggingface.co/");
+        c.Timeout = TimeSpan.FromSeconds(10);
+    })
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 // First requests after Ready can be slow (CUDA graph capture, warmup); keep the proxy patient.
 builder.Services.AddHttpClient(DeploymentEndpoints.GatewayClient, c => c.Timeout = TimeSpan.FromSeconds(120));
 
@@ -57,5 +65,6 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapDeploymentEndpoints();
 app.MapApiKeyEndpoints();
+app.MapHfTokenEndpoints();
 
 app.Run();

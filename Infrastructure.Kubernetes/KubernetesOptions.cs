@@ -10,4 +10,7 @@ public class KubernetesOptions
     public string GatewayNamespace { get; set; } = "default";
     /// <summary>Size of the in-memory /dev/shm volume given to GPU engines (counts against the pod's memory).</summary>
     public string ShmSize { get; set; } = "16Gi";
+    /// <summary>PVC shared by all GPU engines as their download cache (HF_HOME), so models are fetched once.
+    /// Empty = no cache: every start downloads the model again.</summary>
+    public string ModelCacheClaim { get; set; } = "llm-model-cache";
 }

@@ -100,6 +100,8 @@ public static class DeploymentEndpoints
     {
         ActionResult.Accepted => Results.Accepted($"/deployments/{id}"),
         ActionResult.NotFound => Results.NotFound(),
+        ActionResult.OverQuota => Results.Problem("Starting it would exceed your GPU limit. Stop or delete another deployment first.",
+                                                  statusCode: StatusCodes.Status409Conflict),
         _ => Results.Problem("The deployment is still being stopped or deleted.", statusCode: StatusCodes.Status409Conflict),
     };
 }
