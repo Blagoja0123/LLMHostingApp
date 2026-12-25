@@ -103,6 +103,18 @@
                     <pre><code id="new-key-example"></code></pre>
                 </div>
             </div>
+
+            <div class="card p-3 mt-4">
+                <h5 class="mb-1">Hugging Face token <span class="badge text-bg-light border" id="hf-status"></span></h5>
+                <div class="small text-muted mb-2">Needed for gated models (e.g. Llama). Your deployments get it as
+                    <code>HF_TOKEN</code>; it can't be read back.</div>
+                <form id="hf-form" class="d-flex gap-2" novalidate>
+                    <input class="form-control form-control-sm" id="hf-token" type="password" placeholder="hf_…" autocomplete="off">
+                    <button class="btn btn-sm btn-outline-primary" type="submit">Save</button>
+                    <button class="btn btn-sm btn-outline-danger d-none" type="button" id="hf-remove">Remove</button>
+                </form>
+                <div class="invalid-feedback d-block small" id="hf-error"></div>
+            </div>
         </div>
 
         <div class="col-lg-8">
@@ -212,12 +224,12 @@ $('create-form').onsubmit = async ev => {
             maxModelLen: +$('maxModelLen').value, maxConcurrency: +$('maxConcurrency').value, gpuCount: +$('gpuCount').value });
         await refresh();
     } catch (e) {
-        const errors = e.data?.errors ?? {};
+        const errors = e.data?.errors ?? {}, unplaced = [];
         for (const [field, msgs] of Object.entries(errors)) {
             const slot = document.querySelector(`[data-err="${field}"]`);
-            if (slot) slot.textContent = msgs.join(' ');
+            if (slot) slot.textContent = msgs.join(' '); else unplaced.push(...msgs);
         }
-        if (!Object.keys(errors).length) alert(e.message);
+        if (unplaced.length || !Object.keys(errors).length) alert(unplaced.join(' ') || e.message);
     } finally { btn.disabled = false; }
 };
 
@@ -286,6 +298,25 @@ $('key-form').onsubmit = async ev => {
     } catch (e) { $('key-error').textContent = e.data?.errors?.Name?.join(' ') ?? e.message; }
 };
 
+// --- Hugging Face token -------------------------------------------------------
+async function refreshHfToken() {
+    const { configured } = await api('GET', '/hf-token').catch(() => ({ configured: false }));
+    $('hf-status').textContent = configured ? 'set' : 'not set';
+    $('hf-remove').classList.toggle('d-none', !configured);
+}
+
+$('hf-form').onsubmit = async ev => {
+    ev.preventDefault();
+    $('hf-error').textContent = '';
+    try {
+        await api('PUT', '/hf-token', { token: $('hf-token').value });
+        $('hf-token').value = '';
+        refreshHfToken();
+    } catch (e) { $('hf-error').textContent = e.data?.errors?.Token?.join(' ') ?? e.message; }
+};
+
+$('hf-remove').onclick = () => api('DELETE', '/hf-token').then(refreshHfToken).catch(e => alert(e.message));
+
 // --- account -----------------------------------------------------------------
 let signedIn = false;
 
@@ -295,6 +326,7 @@ function showApp(user) {
     $('who').classList.remove('d-none'); $('app').classList.remove('d-none'); $('auth').classList.add('d-none');
     refresh();
     refreshKeys();
+    refreshHfToken();
 }
 
 function showAuth() {

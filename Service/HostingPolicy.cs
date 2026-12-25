@@ -6,6 +6,15 @@ public class HostingPolicy
     /// <summary>GPUs that deployments may hold in total; extra ones queue as Pending. Null = no limit.</summary>
     public int? MaxGpus { get; set; }
 
+    /// <summary>GPUs one user's deployments may hold (all but Stopped ones count). Null = no limit.</summary>
+    public int? MaxGpusPerUser { get; set; }
+
+    /// <summary>Deployments one user may have, stopped ones included.</summary>
+    public int MaxDeploymentsPerUser { get; set; } = 10;
+
+    /// <summary>Memory of one GPU, for rejecting models that won't fit. Null = don't check.</summary>
+    public double? GpuMemoryGiB { get; set; }
+
     /// <summary>Fail a deployment that makes no progress while provisioning. Waiting for a free GPU doesn't count.</summary>
     public TimeSpan ProvisioningTimeout { get; set; } = TimeSpan.FromHours(1);
 

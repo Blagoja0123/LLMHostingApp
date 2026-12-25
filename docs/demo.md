@@ -47,6 +47,12 @@ Open http://localhost:5234 and do the following:
    the key. Without a key, or with someone else's, the gateway answers 401. *Revoke* takes effect within a second or
    two.
 7. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
+   The model is looked up on Hugging Face before deploying:
+   - **Typo:** a misspelled model is rejected straight away.
+   - **Too big:** a model that can't fit is rejected with an estimate, e.g. `Qwen/Qwen2.5-7B-Instruct` needs about
+     15 GiB.
+   - **Gated:** for a model like Llama, you're asked for your Hugging Face token. Save it in the *Hugging Face token*
+     card.
 8. **Delete.** Click Delete. The Deployment, Service, HTTPRoute and SecurityPolicy are removed, because the others are
    owned by the Deployment.
 
@@ -56,6 +62,30 @@ The same flow as a script, for all three backends in turn, ending with a summary
 ```
 deploy/demo-all-backends.sh               # or: deploy/demo-all-backends.sh trtllm
 ```
+
+## Limits, model checks and the model cache
+
+The `Hosting` settings (`appsettings.json`, or `Hosting__X` environment variables):
+
+| Setting | Default | Effect |
+|---|---|---|
+| `MaxGpus` | none | GPUs all deployments may hold; extra ones queue as Pending (`run-demo.sh`: 1) |
+| `MaxGpusPerUser` | none | GPUs one user's deployments may hold; Stopped ones don't count, and Start is refused over the limit |
+| `MaxDeploymentsPerUser` | 10 | Deployments per user, stopped ones included |
+| `GpuMemoryGiB` | none | Memory of one GPU; when set, models that won't fit are rejected (`run-demo.sh`: 8) |
+
+- **Fit estimate:** weights (from the Hub's safetensors metadata, 16-bit, or half a byte per parameter for AWQ/GPTQ)
+  + KV cache for one sequence of Max len tokens + about 1 GiB of runtime per GPU, compared with 90% of GPU memory.
+  It's a guard against obvious misses, not a guarantee. If the Hub can't be reached, deploying isn't blocked.
+- **Hugging Face token:** each user's token lives in the Secret `llm-hf-{userId}`. Their GPU engines get it as
+  `HF_TOKEN` (optional, so models without one work).
+- **Model cache:** GPU engines mount the PVC `llm-model-cache` (`deploy/model-cache.yaml`) at `/cache`, with
+  `HF_HOME=/cache/huggingface`, so a model is downloaded once and Stop → Start doesn't fetch it again. On kind it's a
+  local-path volume on the node; with several nodes, use a ReadWriteMany storage class. Set
+  `Kubernetes__ModelCacheClaim=` (empty) to turn it off. Deployments created before the cache existed pick it up after
+  a Stop → Start.
+- **The cache is shared:** gated weights one user downloaded are on the volume, and another user's deployment of the
+  same model would load them without a token.
 
 ## How the gateway checks keys
 

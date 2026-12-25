@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Domain;
 using Repository;
+using Service.Orchestration;
 
 namespace Service;
 
@@ -11,9 +12,10 @@ public record CreateDeploymentResult(ModelDeployment? Deployment, Dictionary<str
     public bool IsValid => Errors.Count == 0;
 }
 
-public enum ActionResult { Accepted, NotFound, Conflict }
+public enum ActionResult { Accepted, NotFound, Conflict, OverQuota }
 
-public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy policy)
+public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy policy,
+                                       IModelCatalog catalog, IHfTokenStore hfTokens)
 {
     public static readonly string[] Backends = ["vllm", "sglang", "trtllm", "sim"];
     public static readonly string[] GpuBackends = ["vllm", "sglang", "trtllm"];
@@ -21,6 +23,8 @@ public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy
     public async Task<CreateDeploymentResult> CreateAsync(CreateDeploymentRequest req, Guid ownerId, CancellationToken ct)
     {
         var errors = Validate(req);
+        if (errors.Count == 0) await CheckLimitsAsync(req, ownerId, errors, ct);
+        if (errors.Count == 0 && GpuBackends.Contains(req.Backend)) await CheckModelAsync(req, ownerId, errors, ct);
         if (errors.Count > 0) return new(null, errors);
 
         var now = DateTimeOffset.UtcNow;
@@ -59,14 +63,49 @@ public partial class DeploymentService(IDeploymentRepository repo, HostingPolicy
         }, ct);
 
     /// <summary>Starts a stopped deployment or retries a failed one. No effect if it is already starting or running.</summary>
-    public Task<ActionResult> RequestStartAsync(string id, CancellationToken ct) =>
-        ChangeStatusAsync(id, s => s switch
+    public async Task<ActionResult> RequestStartAsync(string id, CancellationToken ct)
+    {
+        // A stopped deployment holds no GPUs; starting it must stay within the owner's limit.
+        if (await repo.GetAsync(id, ct) is { Status: DeploymentStatus.Stopped, OwnerId: { } owner } d
+            && GpusInUse(await repo.ListAsync(owner, ct)) + d.GpuCount > policy.MaxGpusPerUser)
+            return ActionResult.OverQuota;
+
+        return await ChangeStatusAsync(id, s => s switch
         {
             DeploymentStatus.Deleting or DeploymentStatus.Stopping => null,
             DeploymentStatus.Stopped => DeploymentStatus.Pending,
             DeploymentStatus.Failed => DeploymentStatus.Restarting,   // clear the failed runtime first
             _ => s,
         }, ct);
+    }
+
+    private static int GpusInUse(IEnumerable<ModelDeployment> mine) =>
+        mine.Where(d => d.Status is not (DeploymentStatus.Stopped or DeploymentStatus.Deleted)).Sum(d => d.GpuCount);
+
+    private async Task CheckLimitsAsync(CreateDeploymentRequest req, Guid ownerId, Dictionary<string, string[]> errors, CancellationToken ct)
+    {
+        var mine = await repo.ListAsync(ownerId, ct);
+        if (mine.Count >= policy.MaxDeploymentsPerUser)
+            errors["Quota"] = [$"You have {mine.Count} deployments, the most allowed. Delete one first."];
+        else if (GpusInUse(mine) + req.GpuCount > policy.MaxGpusPerUser)
+            errors["GpuCount"] = [$"Your deployments already use {GpusInUse(mine)} of your {policy.MaxGpusPerUser} GPU(s). " +
+                                  "Stop or delete one first."];
+    }
+
+    /// <summary>The model must exist and be accessible, and (when GPU memory is configured) fit.</summary>
+    private async Task CheckModelAsync(CreateDeploymentRequest req, Guid ownerId, Dictionary<string, string[]> errors, CancellationToken ct)
+    {
+        var model = req.Model.Trim();
+        var lookup = await catalog.LookupAsync(model, await hfTokens.GetAsync(ownerId, ct), ct);
+        var error = lookup.Status switch
+        {
+            ModelLookupStatus.NotFound => $"\"{model}\" wasn't found on Hugging Face (or it's private and your token can't see it).",
+            ModelLookupStatus.NoAccess => $"\"{model}\" is gated. Accept its license on Hugging Face and save your Hugging Face token here.",
+            ModelLookupStatus.Found when policy.GpuMemoryGiB is { } gib => ModelFit.Check(lookup.Spec!, req.MaxModelLen, req.GpuCount, gib),
+            _ => null,
+        };
+        if (error is not null) errors[nameof(req.Model)] = [error];
+    }
 
     /// <param name="next">The status to move to: the same one if there is nothing to do, null if not allowed.</param>
     private async Task<ActionResult> ChangeStatusAsync(string id, Func<DeploymentStatus, DeploymentStatus?> next, CancellationToken ct)

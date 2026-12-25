@@ -20,6 +20,7 @@ public static class KubernetesServiceCollectionExtensions
         services.AddSingleton<IInferenceOrchestrator, KubernetesOrchestrator>();
         services.AddSingleton<KubernetesGatewayKeyStore>();
         services.AddSingleton<IGatewayKeyStore>(sp => sp.GetRequiredService<KubernetesGatewayKeyStore>());
+        services.AddSingleton<IHfTokenStore, KubernetesHfTokenStore>();
         return services;
     }
 }

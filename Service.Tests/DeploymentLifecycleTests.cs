@@ -52,7 +52,7 @@ public class DeploymentLifecycleTests
     public DeploymentLifecycleTests()
     {
         _reconciler = new(_runtime, _policy, NullLogger<DeploymentReconciler>.Instance);
-        _service = new(_repo, _policy);
+        _service = new(_repo, _policy, new FakeCatalog(), new Service.Orchestration.FakeHfTokenStore());
     }
 
     private ModelDeployment Add(string id, DeploymentStatus status, RuntimeState? state = null, int gpus = 1, TimeSpan age = default)
