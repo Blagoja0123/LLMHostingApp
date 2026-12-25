@@ -20,7 +20,7 @@ public class EngineAdapterTests
         Assert.Equal([
             "python3", "-m", "sglang.launch_server",
             "--model-path", "Qwen/Qwen2.5-0.5B-Instruct", "--host", "0.0.0.0", "--port", "8000",
-            "--context-length", "4096", "--max-running-requests", "8", "--tp-size", "2" ], c.Args);
+            "--context-length", "4096", "--max-running-requests", "8", "--tp-size", "2", "--enable-metrics" ], c.Args);
         Assert.Equal("/health", c.ReadinessPath);
         Assert.True(c.RequiresGpu);
     }
@@ -42,7 +42,8 @@ public class EngineAdapterTests
 
         Assert.Equal("nvcr.io/nvidia/tensorrt-llm/release:1.3.0", c.Image);
         Assert.Equal([
-            "trtllm-serve", "Qwen/Qwen2.5-0.5B-Instruct", "--host", "0.0.0.0", "--port", "8000",
+            "bash", "-c", TrtllmAdapter.Launcher, "trtllm-serve",
+            "Qwen/Qwen2.5-0.5B-Instruct", "--host", "0.0.0.0", "--port", "8000",
             "--backend", "pytorch",
             "--max_seq_len", "4096", "--max_batch_size", "8", "--tp_size", "2" ], c.Args);
         Assert.Equal("/health", c.ReadinessPath);

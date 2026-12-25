@@ -34,26 +34,35 @@ Open http://localhost:5234 and do the following:
    (`ContainerCreating`, then nothing while the model loads). Approximate time to Ready on an RTX 4060 with the image
    preloaded: vLLM about 1–2 min, SGLang about 1–2 min, TRT-LLM about 2–4 min. The first run of each backend also
    downloads the model from Hugging Face.
-3. **Chat.** Pick the Ready deployment in the chat panel and send a prompt. The reply shows the backend, latency and
+3. **Details.** Click *Details* on a row. The engine's logs (health-check lines hidden by default) and a few metrics
+   refresh every 3 s:
+   - running and waiting requests, KV cache used, tokens/s;
+   - average time to first token and average request time;
+   - totals since the engine started.
+
+   Logs are there from the moment the container starts, so you can watch a model download or see why a deployment
+   failed. A crash-looping engine shows its previous run, where the error is. TRT-LLM doesn't report running/waiting
+   requests or KV cache use, so those show "—".
+4. **Chat.** Pick the Ready deployment in the chat panel and send a prompt. The reply shows the backend, latency and
    token count.
-4. **One GPU at a time.** Deploy a second GPU model while the first is running. It stays `Provisioning` with
+5. **One GPU at a time.** Deploy a second GPU model while the first is running. It stays `Provisioning` with
    `Unschedulable: 0/1 nodes are available: 1 Insufficient nvidia.com/gpu`, and it starts by itself once you stop or
    delete the first. The GPU is shared by all users.
-5. **Stop, start, retry.** *Stop* frees the GPU but keeps the deployment; *Start* brings it back. A Failed deployment
+6. **Stop, start, retry.** *Stop* frees the GPU but keeps the deployment; *Start* brings it back. A Failed deployment
    shows *Retry*, which tears down the broken pod and starts again.
-6. **API keys.** Create a key in the *API keys* card. It's shown once, with a ready-to-paste `curl` command. Your
+7. **API keys.** Create a key in the *API keys* card. It's shown once, with a ready-to-paste `curl` command. Your
    deployments' endpoints (`http://localhost:8888/d/{id}/v1`) accept only your keys, sent as
    `Authorization: Bearer <key>`, so any OpenAI client works with `base_url` set to the endpoint and `api_key` set to
    the key. Without a key, or with someone else's, the gateway answers 401. *Revoke* takes effect within a second or
    two.
-7. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
+8. **Validation.** Set GPUs to 3. The form shows the API's validation error (tensor parallelism needs 1, 2, 4 or 8).
    The model is looked up on Hugging Face before deploying:
    - **Typo:** a misspelled model is rejected straight away.
    - **Too big:** a model that can't fit is rejected with an estimate, e.g. `Qwen/Qwen2.5-7B-Instruct` needs about
      15 GiB.
    - **Gated:** for a model like Llama, you're asked for your Hugging Face token. Save it in the *Hugging Face token*
      card.
-8. **Delete.** Click Delete. The Deployment, Service, HTTPRoute and SecurityPolicy are removed, because the others are
+9. **Delete.** Click Delete. The Deployment, Service, HTTPRoute and SecurityPolicy are removed, because the others are
    owned by the Deployment.
 
 The same flow as a script, for all three backends in turn, ending with a summary table. It signs in as
@@ -62,6 +71,15 @@ The same flow as a script, for all three backends in turn, ending with a summary
 ```
 deploy/demo-all-backends.sh               # or: deploy/demo-all-backends.sh trtllm
 ```
+
+## Logs and metrics
+
+- `GET /deployments/{id}/logs?tail=N` (10–2000 lines) reads the engine container's log from Kubernetes.
+- `GET /deployments/{id}/metrics` fetches the engine's Prometheus metrics through the gateway with the app's own key,
+  and reduces them to a few numbers. The metrics are at `/metrics` on vLLM and SGLang (started with
+  `--enable-metrics`), and at `/prometheus/metrics` on TRT-LLM (started with `return_perf_metrics: true`).
+- Both are owner-only, like every `/deployments` route. Deployment owners can also scrape the engine's raw metrics
+  themselves at `http://localhost:8888/d/{id}/metrics` with an API key.
 
 ## Limits, model checks and the model cache
 

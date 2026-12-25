@@ -26,6 +26,10 @@ public class FakeOrchestrator : IInferenceOrchestrator
             : new RuntimeState(RuntimePhase.Starting, "ContainerCreating"));
     }
 
+    public Task<string> GetLogsAsync(string id, int tailLines, CancellationToken ct) =>
+        Task.FromResult(_applied.TryGetValue(id, out var at)
+            ? $"{at:O} fake engine for {id} starting\nfake engine ready, serving on :8000\n" : "");
+
     public Task DeleteAsync(string id, CancellationToken ct)
     {
         _applied.TryRemove(id, out _);
