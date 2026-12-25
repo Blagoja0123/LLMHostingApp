@@ -16,6 +16,11 @@
         .msg.err { background: #f8d7da; color: #842029; }
         .meta { font-size: .75rem; color: #6c757d; margin: -.25rem 0 .5rem; }
         code { font-size: .8rem; }
+        .logs { background: #111; color: #ddd; font-size: .75rem; max-height: 22rem; overflow: auto;
+                white-space: pre-wrap; word-break: break-all; padding: .5rem; border-radius: .375rem; }
+        .tile { background: #f6f7f9; border-radius: .375rem; padding: .5rem .75rem; height: 100%; }
+        .tile .v { font-size: 1.2rem; font-weight: 600; }
+        .tile .l { font-size: .75rem; color: #6c757d; }
         #new-key pre { white-space: pre-wrap; word-break: break-all; font-size: .75rem; margin: .5rem 0 0; }
     </style>
 </head>
@@ -133,6 +138,24 @@
                 <div id="list-error" class="text-danger small"></div>
             </div>
 
+            <div class="card p-3 mt-4 d-none" id="details">
+                <div class="d-flex align-items-center mb-2">
+                    <h5 class="mb-0 me-auto">Deployment <code id="details-id"></code>
+                        <small class="text-muted fs-6" id="details-model"></small></h5>
+                    <button class="btn-close" id="details-close" aria-label="Close"></button>
+                </div>
+                <div class="row g-2 mb-1" id="tiles"></div>
+                <div class="small text-muted mb-3" id="metrics-note"></div>
+                <div class="d-flex align-items-center mb-1">
+                    <h6 class="mb-0 me-auto">Engine logs</h6>
+                    <div class="form-check form-switch small mb-0">
+                        <input class="form-check-input" type="checkbox" id="hide-probes" checked>
+                        <label class="form-check-label" for="hide-probes">hide health checks</label>
+                    </div>
+                </div>
+                <pre class="logs mb-0" id="logs"></pre>
+            </div>
+
             <div class="card p-3 mt-4">
                 <div class="d-flex align-items-center mb-2 gap-2">
                     <h5 class="mb-0 me-auto">Chat</h5>
@@ -199,13 +222,15 @@ function renderRows() {
             ? button(d.status === 'Failed' ? 'Retry' : 'Start', 'success', 'POST', '/start', false)
             : button('Stop', 'secondary', 'POST', '/stop', gone || ['Stopping', 'Restarting'].includes(d.status));
         const del = button('Delete', 'danger', 'DELETE', '', gone);
+        const details = el('button', { className: 'btn btn-outline-primary btn-sm', textContent: 'Details' });
+        details.onclick = () => openDetails(d);
         return el('tr', {},
             el('td', {}, el('code', { textContent: d.id })),
             el('td', {}, el('div', { textContent: d.model }), el('span', { className: 'badge text-bg-light border', textContent: d.backend })),
             el('td', {}, el('span', { className: `badge text-bg-${badge[d.status] ?? 'secondary'}`, textContent: d.status }),
                          el('div', { className: 'reason', textContent: d.statusReason ?? '' })),
             el('td', {}, el('code', { textContent: d.endpoint })),
-            el('td', { className: 'text-end text-nowrap' }, toggle, del));
+            el('td', { className: 'text-end text-nowrap' }, details, toggle, del));
     });
     $('rows').replaceChildren(...(rows.length ? rows
         : [el('tr', {}, el('td', { colSpan: 5, className: 'text-muted', textContent: 'No deployments yet.' }))]));
@@ -266,6 +291,67 @@ $('chat-form').onsubmit = async ev => {
     } catch (e) { addMsg('err', e.message); }
     finally { $('send').disabled = false; $('prompt').focus(); }
 };
+
+// --- details: metrics and logs -------------------------------------------------
+let detailsId = null, lastSample = null;   // lastSample: generated tokens at a time, for tokens/s
+const probe = /"GET \/(health|v1\/models|metrics|prometheus\/metrics)[ ?]/;
+
+function openDetails(d) {
+    detailsId = d.id; lastSample = null;
+    $('details-id').textContent = d.id;
+    $('details-model').textContent = `${d.backend} · ${d.model}`;
+    $('logs').textContent = 'Loading…';
+    $('details').classList.remove('d-none');
+    $('details').scrollIntoView({ behavior: 'smooth' });
+    refreshDetails();
+}
+
+function closeDetails() { detailsId = null; $('details').classList.add('d-none'); }
+$('details-close').onclick = closeDetails;
+
+async function refreshDetails() {
+    if (!detailsId) return;
+    const id = detailsId, d = deployments.find(x => x.id === id);
+
+    const res = await fetch(`/deployments/${id}/logs?tail=500`).catch(() => null);
+    if (res?.status === 401) return showAuth();
+    if (res?.ok && id === detailsId) {
+        const lines = (await res.text()).split('\n').filter(l => !($('hide-probes').checked && probe.test(l)));
+        const pre = $('logs'), atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+        pre.textContent = lines.join('\n').trim() || '(no output yet)';
+        if (atBottom) pre.scrollTop = pre.scrollHeight;
+    }
+
+    if (d?.status !== 'Ready') return renderTiles(null, `Metrics appear once the deployment is Ready (now ${d?.status ?? 'gone'}).`);
+    try {
+        const m = await api('GET', `/deployments/${id}/metrics`);
+        if (id === detailsId) renderTiles(m, 'Totals and averages since the engine started. — = not reported by this engine.');
+    } catch (e) { renderTiles(null, 'Metrics unavailable: ' + e.message); }
+}
+
+function renderTiles(m, note) {
+    let rate = null;
+    if (m?.generationTokens != null) {
+        const now = Date.now();
+        if (lastSample) rate = (m.generationTokens - lastSample.tokens) / ((now - lastSample.at) / 1000);
+        lastSample = { tokens: m.generationTokens, at: now };
+    }
+    const tiles = [
+        ['Running requests', m?.requestsRunning, v => v],
+        ['Waiting requests', m?.requestsWaiting, v => v],
+        ['KV cache used', m?.kvCacheUsage, v => `${(v * 100).toFixed(0)}%`],
+        ['Tokens / s', rate, v => v.toFixed(1)],
+        ['Avg time to first token', m?.avgTimeToFirstTokenSeconds, v => `${(v * 1000).toFixed(0)} ms`],
+        ['Avg request', m?.avgLatencySeconds, v => `${v.toFixed(2)} s`],
+        ['Requests done', m?.requestsFinished, v => v],
+        ['Tokens in / out', m?.promptTokens, v => `${v} / ${m.generationTokens ?? '—'}`],
+    ];
+    $('tiles').replaceChildren(...tiles.map(([label, v, f]) =>
+        el('div', { className: 'col-6 col-md-3' }, el('div', { className: 'tile' },
+            el('div', { className: 'v', textContent: v == null ? '—' : f(v) }),
+            el('div', { className: 'l', textContent: label })))));
+    $('metrics-note').textContent = note;
+}
 
 // --- API keys ----------------------------------------------------------------
 async function refreshKeys() {
@@ -332,6 +418,7 @@ function showApp(user) {
 function showAuth() {
     signedIn = false;
     deployments = [];
+    closeDetails();
     $('new-key').classList.add('d-none');   // a key shown once must not survive a sign-out
     $('chat-log').replaceChildren(el('div', { className: 'text-muted small', id: 'chat-empty',
                                               textContent: 'Pick a Ready deployment and say hello.' }));
@@ -359,7 +446,7 @@ $('auth-form').onsubmit = async ev => {
 $('logout').onclick = () => api('POST', '/auth/logout').finally(showAuth);
 
 api('GET', '/auth/me').then(showApp).catch(showAuth);
-setInterval(refresh, 3000);
+setInterval(() => refresh().then(refreshDetails), 3000);
 </script>
 </body>
 </html>

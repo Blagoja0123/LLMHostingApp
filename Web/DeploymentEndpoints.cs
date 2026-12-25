@@ -59,6 +59,36 @@ public static class DeploymentEndpoints
         group.MapPost("/{id}/start", async (string id, ClaimsPrincipal user, DeploymentService svc, CancellationToken ct) =>
             await Mine(id, user, svc, ct) is null ? Results.NotFound() : ToResult(id, await svc.RequestStartAsync(id, ct)));
 
+        group.MapGet("/{id}/logs", async (string id, int? tail, ClaimsPrincipal user, DeploymentService svc,
+                                          IInferenceOrchestrator orchestrator, CancellationToken ct) =>
+            await Mine(id, user, svc, ct) is null
+                ? Results.NotFound()
+                : Results.Text(await orchestrator.GetLogsAsync(id, Math.Clamp(tail ?? 200, 10, 2000), ct)));
+
+        // The engine's Prometheus metrics, fetched through the gateway like chat and boiled down to a few numbers.
+        group.MapGet("/{id}/metrics", async (string id, ClaimsPrincipal user, DeploymentService svc,
+                                             IGatewayKeyStore keys, IHttpClientFactory http, CancellationToken ct) =>
+        {
+            if (await Mine(id, user, svc, ct) is not { } d) return Results.NotFound();
+            if (d.Status != DeploymentStatus.Ready)
+                return Results.Problem($"Deployment is {d.Status}, not Ready.", statusCode: StatusCodes.Status409Conflict);
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{gatewayUrl}{d.EndpointPath}{EngineMetrics.PathFor(d.Backend)}");
+            request.Headers.Authorization = new("Bearer", await keys.GetPlatformKeyAsync(ct));
+            try
+            {
+                using var res = await http.CreateClient(GatewayClient).SendAsync(request, ct);
+                var text = await res.Content.ReadAsStringAsync(ct);
+                return res.IsSuccessStatusCode
+                    ? Results.Ok(EngineMetrics.FromPrometheus(text))
+                    : Results.Problem($"Engine returned {(int)res.StatusCode} for its metrics.", statusCode: StatusCodes.Status502BadGateway);
+            }
+            catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                return Results.Problem($"Gateway unreachable at {gatewayUrl}: {e.Message}", statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
+
         // Proxies one chat turn through the gateway, so browsers needn't reach it (or deal with CORS).
         group.MapPost("/{id}/chat", async (string id, ChatRequest req, ClaimsPrincipal user, DeploymentService svc,
                                            IGatewayKeyStore keys, IHttpClientFactory http, CancellationToken ct) =>

@@ -107,6 +107,28 @@ public class KubernetesOrchestrator(IKubernetes k8s, IEnumerable<IEngineAdapter>
         };
     }
 
+    public async Task<string> GetLogsAsync(string id, int tailLines, CancellationToken ct)
+    {
+        var pods = await k8s.CoreV1.ListNamespacedPodAsync(Ns,
+            labelSelector: $"llmhosting/deployment-id={id}", cancellationToken: ct);
+        var pod = pods.Items.OrderByDescending(p => p.Metadata.CreationTimestamp).FirstOrDefault();
+        var engine = pod?.Status?.ContainerStatuses?.FirstOrDefault(s => s.Name == "engine");
+        if (engine is null) return "";
+
+        // A crash-looping engine is waiting to restart; the error is in its previous run.
+        var previous = engine.State?.Running is null && engine.LastState?.Terminated is not null;
+        try
+        {
+            using var stream = await k8s.CoreV1.ReadNamespacedPodLogAsync(pod!.Metadata.Name, Ns, container: "engine",
+                tailLines: tailLines, previous: previous, cancellationToken: ct);
+            return await new StreamReader(stream).ReadToEndAsync(ct);
+        }
+        catch (HttpOperationException e) when (e.Response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound)
+        {
+            return "";   // container still being created
+        }
+    }
+
     public async Task DeleteAsync(string id, CancellationToken ct)
     {
         try

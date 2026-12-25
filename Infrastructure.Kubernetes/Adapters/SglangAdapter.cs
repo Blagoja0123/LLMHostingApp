@@ -15,7 +15,8 @@ public class SglangAdapter : IEngineAdapter
             "--model-path", d.Model, "--host", "0.0.0.0", "--port", "8000",
             "--context-length", d.MaxModelLen.ToString(),
             "--max-running-requests", d.MaxConcurrency.ToString(),
-            "--tp-size", d.GpuCount.ToString() ],
+            "--tp-size", d.GpuCount.ToString(),
+            "--enable-metrics" ],   // Prometheus /metrics, off by default
             ReadinessPath: "/health",   // 200 only once weights are loaded and warmup is done
             RequiresGpu: true);
 }

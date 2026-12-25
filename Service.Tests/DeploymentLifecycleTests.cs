@@ -41,6 +41,7 @@ public class DeploymentLifecycleTests
         public Task<RuntimeState> GetStateAsync(string id, CancellationToken ct) =>
             Task.FromResult(States.GetValueOrDefault(id) ?? new(RuntimePhase.NotFound));
         public Task DeleteAsync(string id, CancellationToken ct) { States.Remove(id); return Task.CompletedTask; }
+        public Task<string> GetLogsAsync(string id, int tailLines, CancellationToken ct) => Task.FromResult("");
     }
 
     private readonly Repo _repo = new();
